@@ -207,6 +207,8 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             names: text("`n`"),
         },
         Reason::RustcRejects { detail: text("d") },
+        Reason::NotInBuild,
+        Reason::CompileTimeCode,
     ];
     reasons
         .into_iter()
