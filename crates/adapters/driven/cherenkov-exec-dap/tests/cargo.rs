@@ -71,6 +71,7 @@ fn test_cargo_json_yields_each_test_executable_with_its_package_directory() {
         [TestProgram {
             binary: PathBuf::from("/t/out/calc-6a9d"),
             package_dir: PathBuf::from("/w/crates/calc"),
+            env: Vec::new(),
         }]
     );
 }
@@ -81,6 +82,7 @@ fn test_a_test_program_runs_with_the_environment_cargo_test_gives_it() {
     let program = TestProgram {
         binary: PathBuf::from("/t/out/calc-6a9d"),
         package_dir: PathBuf::from("/w/crates/calc"),
+        env: Vec::new(),
     };
     let env = cargo_test_env(&program, std::path::Path::new("/bin/cargo"), Some("1.96.1"));
     let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
@@ -297,7 +299,9 @@ fn test_test_programs_are_built_for_the_named_packages_and_the_workspace_without
         cargo.log(),
         [
             "test --no-run --message-format=json --locked --package a --package b",
-            "test --no-run --message-format=json --locked"
+            "metadata --format-version 1 --no-deps",
+            "test --no-run --message-format=json --locked",
+            "metadata --format-version 1 --no-deps",
         ]
     );
 }
@@ -344,6 +348,7 @@ fn test_cargo_test_env_puts_the_toolchain_libraries_on_the_loader_path() {
     let program = TestProgram {
         binary: PathBuf::from("/t/target/debug/deps/calc-6a9d"),
         package_dir: PathBuf::from("/w/crates/calc"),
+        env: Vec::new(),
     };
     let env = cargo_test_env(&program, std::path::Path::new("/bin/cargo"), None);
     let path = env
@@ -415,4 +420,104 @@ fn ours_alone(env: &[(String, String)]) -> Vec<(String, String)> {
             _ => (k.clone(), v.clone()),
         })
         .collect()
+}
+
+// --- The runtime environment of a test program's package.
+
+#[test]
+fn test_a_build_script_s_out_dir_and_rustc_env_reach_its_package_s_test_programs() {
+    let stdout = r#"{"reason":"build-script-executed","package_id":"path+file:///w/a#a@0.1.0","out_dir":"/t/build/a-1/out","env":[["BUILT","yes"]]}
+{"reason":"build-script-executed","package_id":"path+file:///w/b#b@0.1.0","out_dir":"/t/build/b-1/out","env":[]}
+{"reason":"compiler-artifact","package_id":"path+file:///w/a#a@0.1.0","manifest_path":"/w/a/Cargo.toml","profile":{"test":true},"executable":"/t/out/a-1"}
+{"reason":"compiler-artifact","package_id":"path+file:///w/c#c@0.1.0","manifest_path":"/w/c/Cargo.toml","profile":{"test":true},"executable":"/t/out/c-1"}
+"#;
+    let programs = test_programs_from_cargo_json(stdout);
+    assert_eq!(
+        programs[0].env,
+        [
+            ("OUT_DIR".to_string(), "/t/build/a-1/out".to_string()),
+            ("BUILT".to_string(), "yes".to_string())
+        ]
+    );
+    assert!(
+        programs[1].env.is_empty(),
+        "a package without a build script"
+    );
+}
+
+#[test]
+fn test_a_package_s_cargo_pkg_variables_are_its_manifest_s_fields() {
+    use cherenkov_exec_dap::toolchain::package_vars_from_metadata;
+    let meta: serde_json::Value = serde_json::from_str(
+        r#"{"packages":[
+          {"name":"other","version":"9.9.9","manifest_path":"/w/o/Cargo.toml","authors":[]},
+          {"name":"a","version":"1.2.3-rc.1","manifest_path":"/w/a/Cargo.toml",
+           "authors":["X <x@y>","Z"],"description":"d","homepage":null,
+           "repository":"https://r","license":"MIT","license_file":null,
+           "rust_version":"1.80","readme":"README.md"}]}"#,
+    )
+    .unwrap();
+    let vars = package_vars_from_metadata(&meta, std::path::Path::new("/w/a"));
+    let get = |k: &str| vars.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    assert_eq!(get("CARGO_PKG_NAME"), Some("a"));
+    assert_eq!(get("CARGO_PKG_VERSION"), Some("1.2.3-rc.1"));
+    assert_eq!(get("CARGO_PKG_VERSION_MAJOR"), Some("1"));
+    assert_eq!(get("CARGO_PKG_VERSION_MINOR"), Some("2"));
+    assert_eq!(get("CARGO_PKG_VERSION_PATCH"), Some("3"));
+    assert_eq!(get("CARGO_PKG_VERSION_PRE"), Some("rc.1"));
+    assert_eq!(get("CARGO_PKG_AUTHORS"), Some("X <x@y>:Z"));
+    assert_eq!(get("CARGO_PKG_DESCRIPTION"), Some("d"));
+    assert_eq!(
+        get("CARGO_PKG_HOMEPAGE"),
+        Some(""),
+        "unset fields are empty"
+    );
+    assert_eq!(get("CARGO_PKG_REPOSITORY"), Some("https://r"));
+    assert_eq!(get("CARGO_PKG_LICENSE"), Some("MIT"));
+    assert_eq!(get("CARGO_PKG_LICENSE_FILE"), Some(""));
+    assert_eq!(get("CARGO_PKG_RUST_VERSION"), Some("1.80"));
+    assert_eq!(get("CARGO_PKG_README"), Some("README.md"));
+    assert!(package_vars_from_metadata(&meta, std::path::Path::new("/w/none")).is_empty());
+}
+
+/// A test that reads, at run time, what a package's tests get from cargo: its
+/// version, its build script's `OUT_DIR` and its `cargo:rustc-env`.
+#[test]
+fn test_a_test_program_started_with_cargo_test_env_sees_what_cargo_test_gives_it() {
+    use cherenkov_exec_dap::toolchain::{build_rust_test_programs, cargo_test_env};
+    let dir = test_dir::TestDir::new("runtime-env");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"rt\"\nversion = \"1.2.3\"\nedition = \"2021\"\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("build.rs"),
+        "fn main() { println!(\"cargo:rustc-env=FROM_BUILD=yes\"); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        "#[test]\nfn test_env_is_cargo_s() {\n\
+         assert_eq!(std::env::var(\"CARGO_PKG_VERSION\").unwrap(), \"1.2.3\");\n\
+         assert!(std::env::var(\"OUT_DIR\").unwrap().ends_with(\"out\"));\n\
+         assert_eq!(std::env::var(\"FROM_BUILD\").unwrap(), \"yes\");\n}\n",
+    )
+    .unwrap();
+    let cargo = std::path::Path::new("cargo");
+    let programs = build_rust_test_programs(cargo, &dir).unwrap();
+    let program = &programs[0];
+    let ran = std::process::Command::new(&program.binary)
+        .current_dir(&program.package_dir)
+        .env_clear()
+        .envs(cargo_test_env(program, cargo, None))
+        .output()
+        .unwrap();
+    assert!(
+        ran.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }

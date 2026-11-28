@@ -862,6 +862,7 @@ mod tests {
         let program = TestProgram {
             binary: PathBuf::from("/t/missing"),
             package_dir: PathBuf::from("/w/a"),
+            env: Vec::new(),
         };
         let scope = Scope::of(
             &TestPackages::Mutated,
@@ -916,12 +917,15 @@ mod tests {
             1
         );
         let logged = std::fs::read_to_string(&log).unwrap();
-        // The second build never ran cargo: two runs, the package build and the whole.
+        // Two builds, the package's and the whole, each with the metadata
+        // its programs' `CARGO_PKG_*` come from.
         assert_eq!(
             logged.lines().collect::<Vec<_>>(),
             [
                 "test --no-run --message-format=json --locked --package a",
-                "test --no-run --message-format=json --locked"
+                "metadata --format-version 1 --no-deps",
+                "test --no-run --message-format=json --locked",
+                "metadata --format-version 1 --no-deps",
             ]
         );
     }

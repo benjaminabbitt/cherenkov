@@ -86,6 +86,10 @@ pub fn debug_profile_env(is_set: impl Fn(&str) -> bool) -> Vec<(String, String)>
 pub struct TestProgram {
     pub binary: PathBuf,
     pub package_dir: PathBuf,
+    /// The variables cargo gives the program that are its package's own:
+    /// `CARGO_PKG_*`, and the `OUT_DIR` and `cargo:rustc-env` pairs of its
+    /// build script.
+    pub env: Vec<(String, String)>,
 }
 
 /// [`build_rust_test_binaries`], with each binary's package directory.
@@ -148,17 +152,27 @@ pub fn build_rust_test_programs_of(
             detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         }));
     }
-    Ok(test_programs_from_cargo_json(&String::from_utf8_lossy(
-        &output.stdout,
-    )))
+    let mut programs = test_programs_from_cargo_json(&String::from_utf8_lossy(&output.stdout));
+    let meta = cargo_metadata(cargo, manifest_dir)?;
+    for program in &mut programs {
+        let mut vars = package_vars_from_metadata(&meta, &program.package_dir);
+        vars.append(&mut program.env);
+        program.env = vars;
+    }
+    Ok(programs)
 }
 
 /// Test executables in cargo's `--message-format=json` output, each with its
-/// package directory.
+/// package directory and the `OUT_DIR` and `cargo:rustc-env` pairs of its
+/// package's build script (the `build-script-executed` message with the
+/// artifact's `package_id`).
 pub fn test_programs_from_cargo_json(stdout: &str) -> Vec<TestProgram> {
-    stdout
+    let messages: Vec<Value> = stdout
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect();
+    messages
+        .iter()
         .filter(|m| m["reason"] == "compiler-artifact" && m["profile"]["test"] == true)
         .filter_map(|m| {
             let binary = PathBuf::from(m["executable"].as_str()?);
@@ -166,9 +180,77 @@ pub fn test_programs_from_cargo_json(stdout: &str) -> Vec<TestProgram> {
             Some(TestProgram {
                 binary,
                 package_dir: manifest.parent()?.to_path_buf(),
+                env: build_script_env(&messages, &m["package_id"]),
             })
         })
         .collect()
+}
+
+/// `OUT_DIR` and the `cargo:rustc-env` pairs the build script of the package
+/// `package_id` printed, in `messages`; none for a package without one.
+fn build_script_env(messages: &[Value], package_id: &Value) -> Vec<(String, String)> {
+    let Some(script) = messages
+        .iter()
+        .find(|m| m["reason"] == "build-script-executed" && m["package_id"] == *package_id)
+    else {
+        return Vec::new();
+    };
+    let out_dir = script["out_dir"]
+        .as_str()
+        .map(|d| ("OUT_DIR".to_string(), d.to_string()));
+    let pairs = script["env"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| Some((pair[0].as_str()?.to_string(), pair[1].as_str()?.to_string())));
+    out_dir.into_iter().chain(pairs).collect()
+}
+
+/// The `CARGO_PKG_*` variables cargo gives a package's programs, from the
+/// package of `cargo metadata` (`meta`) whose manifest is in `dir`; none when
+/// there is no such package. A field the manifest leaves unset is empty.
+pub fn package_vars_from_metadata(meta: &Value, dir: &Path) -> Vec<(String, String)> {
+    let Some(package) = meta["packages"].as_array().into_iter().flatten().find(|p| {
+        p["manifest_path"]
+            .as_str()
+            .is_some_and(|m| Path::new(m).parent() == Some(dir))
+    }) else {
+        return Vec::new();
+    };
+    let field = |name: &str| package[name].as_str().unwrap_or_default().to_string();
+    let version = field("version");
+    let (core, pre) = version.split_once('-').unwrap_or((&version, ""));
+    let core = core.split('+').next().unwrap_or_default();
+    let mut parts = core.splitn(3, '.');
+    let mut part = || parts.next().unwrap_or_default().to_string();
+    let (major, minor, patch) = (part(), part(), part());
+    let pre = pre.split('+').next().unwrap_or_default().to_string();
+    let authors = package["authors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(":");
+    [
+        ("NAME", field("name")),
+        ("VERSION", version.clone()),
+        ("VERSION_MAJOR", major),
+        ("VERSION_MINOR", minor),
+        ("VERSION_PATCH", patch),
+        ("VERSION_PRE", pre),
+        ("AUTHORS", authors),
+        ("DESCRIPTION", field("description")),
+        ("HOMEPAGE", field("homepage")),
+        ("REPOSITORY", field("repository")),
+        ("LICENSE", field("license")),
+        ("LICENSE_FILE", field("license_file")),
+        ("RUST_VERSION", field("rust_version")),
+        ("README", field("readme")),
+    ]
+    .into_iter()
+    .map(|(k, v)| (format!("CARGO_PKG_{k}"), v))
+    .collect()
 }
 
 /// Test executables named in cargo's `--message-format=json` output.
@@ -404,11 +486,14 @@ pub fn dep_info_sources(text: &str, root: &Path) -> Vec<PathBuf> {
 }
 
 /// The environment `cargo test` runs a test program with, beyond the
-/// caller's own: cargo's runtime variables, and rustup's toolchain pin
+/// caller's own: `CARGO`, `CARGO_MANIFEST_DIR` and `CARGO_MANIFEST_PATH`; the
+/// program's package's own variables (`program.env`: `CARGO_PKG_*`, its build
+/// script's `OUT_DIR` and `cargo:rustc-env` pairs); rustup's toolchain pin
 /// (`toolchain`, when rustup chose one), which nested `cargo` and `rustc`
-/// calls inherit, and the loader's search path (`LD_LIBRARY_PATH`), which a
+/// calls inherit; and the loader's search path (`LD_LIBRARY_PATH`), which a
 /// binary that links libstd dynamically (a proc-macro crate's tests) cannot
-/// start without.
+/// start without. Cargo's reference lists the package variables as set for
+/// `cargo test` too ("Environment variables Cargo sets for crates").
 pub fn cargo_test_env(
     program: &TestProgram,
     cargo: &Path,
@@ -423,6 +508,7 @@ pub fn cargo_test_env(
             program.package_dir.join("Cargo.toml").display().to_string(),
         ),
     ];
+    env.extend(program.env.iter().cloned());
     if let Some(t) = toolchain {
         env.push(("RUSTUP_TOOLCHAIN".to_string(), t.to_string()));
     }
@@ -486,6 +572,11 @@ pub fn rustup_toolchain(dir: &Path) -> Option<String> {
 /// The root of `dir`'s Cargo workspace and its members' crate names (each
 /// lib and bin target, as rustc names them), from `cargo metadata`.
 pub fn cargo_workspace(cargo: &Path, dir: &Path) -> Result<(PathBuf, Vec<String>), ExecError> {
+    Ok(workspace_from_metadata(&cargo_metadata(cargo, dir)?))
+}
+
+/// `cargo metadata --no-deps` of `dir`'s workspace.
+pub fn cargo_metadata(cargo: &Path, dir: &Path) -> Result<Value, ExecError> {
     let output = Command::new(cargo)
         .args(["metadata", "--format-version", "1", "--no-deps"])
         .current_dir(dir)
@@ -503,13 +594,12 @@ pub fn cargo_workspace(cargo: &Path, dir: &Path) -> Result<(PathBuf, Vec<String>
             detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         }));
     }
-    let meta: Value = serde_json::from_slice(&output.stdout).map_err(|e| {
+    serde_json::from_slice(&output.stdout).map_err(|e| {
         ExecError::of(&Toolchain::Output {
             what: "cargo metadata".to_string(),
             detail: e.to_string(),
         })
-    })?;
-    Ok(workspace_from_metadata(&meta))
+    })
 }
 
 /// [`cargo_workspace`] from `cargo metadata`'s output.
@@ -544,30 +634,7 @@ pub struct Package {
 
 /// The members of `dir`'s Cargo workspace, from `cargo metadata`.
 pub fn workspace_packages(cargo: &Path, dir: &Path) -> Result<Vec<Package>, ExecError> {
-    let output = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--no-deps"])
-        .current_dir(dir)
-        .output()
-        .map_err(|e| {
-            ExecError::of(&Toolchain::Spawn {
-                tool: cargo.display().to_string(),
-                detail: e.to_string(),
-            })
-        })?;
-    if !output.status.success() {
-        return Err(ExecError::of(&Toolchain::Failed {
-            tool: "cargo metadata".to_string(),
-            dir: dir.display().to_string(),
-            detail: String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        }));
-    }
-    let meta: Value = serde_json::from_slice(&output.stdout).map_err(|e| {
-        ExecError::of(&Toolchain::Output {
-            what: "cargo metadata".to_string(),
-            detail: e.to_string(),
-        })
-    })?;
-    Ok(packages_from_metadata(&meta))
+    Ok(packages_from_metadata(&cargo_metadata(cargo, dir)?))
 }
 
 /// [`workspace_packages`] from `cargo metadata`'s output.
