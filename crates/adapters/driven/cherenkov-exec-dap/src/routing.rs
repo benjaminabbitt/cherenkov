@@ -6,10 +6,13 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use cherenkov_mutation::execution::{Budget, Observed};
+use cherenkov_mutation::execution::{Budget, Observed, RawOutcome};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Driven, ExecError, MutantExecutor, Recording};
+
+use crate::reason::Reason;
+use coded_diagnostic::Report;
 
 /// A test program that judges only the mutants `judged` holds: for any
 /// other, the recording says [`Driven::NotCalled`], which the run layer
@@ -107,6 +110,88 @@ impl<E: MutantExecutor> MutantExecutor for OnlyJudged<E> {
     }
     fn recording(&mut self, plans: &[MutantPlan], budget: Budget) -> Result<Recording, ExecError> {
         let mut recording = self.inner.recording(&self.mine(plans), budget)?;
+        recording.driven = recording
+            .driven
+            .take()
+            .map(|found| self.spread(plans, found));
+        Ok(recording)
+    }
+    fn select_tests(&mut self, tests: Option<&[String]>) {
+        self.inner.select_tests(tests);
+    }
+    fn describe(&self) -> Option<String> {
+        self.inner.describe()
+    }
+    fn close_session(&mut self) {
+        self.inner.close_session();
+    }
+    fn canceller(&self) -> std::sync::Arc<dyn cherenkov_run_ports::executor::Cancel> {
+        self.inner.canceller()
+    }
+}
+
+/// An executor that calls a mutant unsupported, without running it, when its
+/// file is not in what the build compiles (`unbuilt`): a cfg or a cargo
+/// feature is off, so no program holds its code. The recording leaves such a
+/// mutant out of the inner executor and says [`Driven::Every`] of it, so the
+/// run layer asks for its outcome, which is this one.
+pub struct NotInBuild<E> {
+    inner: E,
+    unbuilt: Arc<BTreeSet<MutantId>>,
+}
+
+impl<E> NotInBuild<E> {
+    pub fn new(inner: E, unbuilt: Arc<BTreeSet<MutantId>>) -> Self {
+        NotInBuild { inner, unbuilt }
+    }
+
+    /// The plans that are in the build.
+    fn built(&self, plans: &[MutantPlan]) -> Vec<MutantPlan> {
+        plans
+            .iter()
+            .filter(|p| !self.unbuilt.contains(&p.id))
+            .cloned()
+            .collect()
+    }
+
+    /// `found` for the built plans, as the answer for all `plans`, in order.
+    fn spread(&self, plans: &[MutantPlan], found: Vec<Driven>) -> Vec<Driven> {
+        let mut found = found.into_iter();
+        plans
+            .iter()
+            .map(|p| {
+                if self.unbuilt.contains(&p.id) {
+                    Driven::Every
+                } else {
+                    found.next().unwrap_or(Driven::Every)
+                }
+            })
+            .collect()
+    }
+}
+
+impl<E: MutantExecutor> MutantExecutor for NotInBuild<E> {
+    fn run(&mut self, plan: &MutantPlan, budget: Budget) -> Result<Observed, ExecError> {
+        if self.unbuilt.contains(&plan.id) {
+            return Ok(Observed::bare(RawOutcome::Unsupported {
+                why: Report::of(&Reason::NotInBuild),
+            }));
+        }
+        self.inner.run(plan, budget)
+    }
+    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
+        self.inner.baseline(budget)
+    }
+    fn driven(
+        &mut self,
+        plans: &[MutantPlan],
+        budget: Budget,
+    ) -> Result<Option<Vec<Driven>>, ExecError> {
+        let found = self.inner.driven(&self.built(plans), budget)?;
+        Ok(found.map(|found| self.spread(plans, found)))
+    }
+    fn recording(&mut self, plans: &[MutantPlan], budget: Budget) -> Result<Recording, ExecError> {
+        let mut recording = self.inner.recording(&self.built(plans), budget)?;
         recording.driven = recording
             .driven
             .take()

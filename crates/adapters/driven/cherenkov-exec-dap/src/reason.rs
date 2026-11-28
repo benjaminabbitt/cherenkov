@@ -52,6 +52,9 @@ pub enum Reason {
     UnresolvedInSource { value: String, names: String },
     /// rustc rejects the mutant, saying `detail`.
     RustcRejects { detail: String },
+    /// The mutant's file is not compiled in this build: a cfg or a cargo
+    /// feature is off.
+    NotInBuild,
 }
 
 impl std::fmt::Display for Reason {
@@ -92,6 +95,7 @@ impl Diagnostic for Reason {
             Reason::NeverExecuted => code!("never-executed"),
             Reason::UnresolvedInSource { .. } => code!("unresolved-in-source"),
             Reason::RustcRejects { .. } => code!("rustc-rejects"),
+            Reason::NotInBuild => code!("not-in-build"),
         }
     }
 
@@ -133,7 +137,8 @@ impl Diagnostic for Reason {
             Reason::NegatedNotFromCall
             | Reason::NoTierBEvaluator
             | Reason::NoCode
-            | Reason::NeverExecuted => Vec::new(),
+            | Reason::NeverExecuted
+            | Reason::NotInBuild => Vec::new(),
         }
     }
 }
