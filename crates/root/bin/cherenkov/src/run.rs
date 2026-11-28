@@ -298,16 +298,19 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
     let reasons = Arc::new(unrun::reasons(&unrun));
     // Changed application code: the mutants in the diff.
     let changed_code = narrowed(every.clone(), asked)?;
+    // The unrun mutants' packages have their programs built too: a run
+    // needs one, and its baseline is what the unrun mutants are decided
+    // beside.
+    let unrun_plans: Vec<MutantPlan> = unrun.into_iter().map(|(p, _)| p).collect();
     let scope = Scope::of(
         &tools.selection.test_packages,
-        &changed_code,
+        &[changed_code.clone(), unrun_plans.clone()].concat(),
         &packages,
         &canonical,
     );
     // Changed tests: the mutants of what they can reach, judged by them.
     let changed_tests = diff_tests(asked)?;
     let scope = scope.with_changed_tests(&changed_tests, &every, &packages, &canonical);
-    let unrun_plans: Vec<MutantPlan> = unrun.into_iter().map(|(p, _)| p).collect();
     let own = [changed_code.clone(), unrun_plans.clone()].concat();
     let plans = scope.plans_to_run(changed_code, &every);
     let mut programs = timed(asked.say, "build", || {
