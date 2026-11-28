@@ -38,6 +38,7 @@ fn packages() -> Vec<Package> {
             name: n.to_string(),
             dir: PathBuf::from(format!("/w/{n}")),
             deps: deps_of(n),
+            compile_time: Vec::new(),
         })
         .to_vec()
 }

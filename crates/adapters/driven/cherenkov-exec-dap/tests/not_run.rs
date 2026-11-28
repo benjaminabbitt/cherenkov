@@ -1,11 +1,12 @@
 //! A mutant in a file the build does not compile (a cfg or a cargo feature
 //! is off) is decided unsupported, never run and never recorded in a program.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cherenkov_exec_dap::routing::NotInBuild;
+use cherenkov_exec_dap::reason::Reason;
+use cherenkov_exec_dap::routing::NotRun;
 use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
@@ -73,13 +74,13 @@ fn plan_of(id: &str) -> MutantPlan {
     plan
 }
 
-fn without(ids: &[&str]) -> (NotInBuild<Program>, Seen) {
+fn without(ids: &[&str]) -> (NotRun<Program>, Seen) {
     let seen = Seen::default();
-    let unbuilt: BTreeSet<MutantId> = ids.iter().map(|i| MutantId((*i).into())).collect();
-    (
-        NotInBuild::new(Program(seen.clone()), Arc::new(unbuilt)),
-        seen,
-    )
+    let unbuilt: BTreeMap<MutantId, Reason> = ids
+        .iter()
+        .map(|i| (MutantId((*i).into()), Reason::NotInBuild))
+        .collect();
+    (NotRun::new(Program(seen.clone()), Arc::new(unbuilt)), seen)
 }
 
 const BUDGET: Budget = Budget {
@@ -94,6 +95,19 @@ fn test_a_mutant_not_in_the_build_is_unsupported_for_not_being_compiled_and_neve
         panic!("expected unsupported, got {:?}", observed.outcome);
     };
     assert_eq!(why.code(), "cherenkov-exec-dap-not-in-build");
+    assert!(seen.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn test_a_mutant_of_code_run_at_compile_time_is_unsupported_for_that_and_never_run() {
+    let reasons = BTreeMap::from([(MutantId("macro".into()), Reason::CompileTimeCode)]);
+    let seen = Seen::default();
+    let mut program = NotRun::new(Program(seen.clone()), Arc::new(reasons));
+    let observed = program.run(&plan_of("macro"), BUDGET).unwrap();
+    let RawOutcome::Unsupported { why } = observed.outcome else {
+        panic!("expected unsupported, got {:?}", observed.outcome);
+    };
+    assert_eq!(why.code(), "cherenkov-exec-dap-compile-time-code");
     assert!(seen.0.lock().unwrap().is_empty());
 }
 
@@ -124,6 +138,6 @@ fn test_a_recording_a_program_cannot_make_stays_none() {
             unreachable!()
         }
     }
-    let mut program = NotInBuild::new(Blind, Arc::default());
+    let mut program = NotRun::new(Blind, Arc::default());
     assert_eq!(program.driven(&[plan_of("a")], BUDGET).unwrap(), None);
 }

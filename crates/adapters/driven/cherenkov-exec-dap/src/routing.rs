@@ -3,7 +3,7 @@
 //! cargo-mutants does by default); the program of any other package says
 //! nothing of them, so it is neither recorded with them nor run with them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cherenkov_mutation::execution::{Budget, Observed, RawOutcome};
@@ -130,26 +130,27 @@ impl<E: MutantExecutor> MutantExecutor for OnlyJudged<E> {
     }
 }
 
-/// An executor that calls a mutant unsupported, without running it, when its
-/// file is not in what the build compiles (`unbuilt`): a cfg or a cargo
-/// feature is off, so no program holds its code. The recording leaves such a
-/// mutant out of the inner executor and says [`Driven::Every`] of it, so the
-/// run layer asks for its outcome, which is this one.
-pub struct NotInBuild<E> {
+/// An executor that calls a mutant unsupported, without running it, for the
+/// reason `unrun` holds of it: its file is not compiled in this build (a cfg
+/// or a cargo feature is off), or its code runs inside rustc where no test
+/// program observes it. The recording leaves such a mutant out of the inner
+/// executor and says [`Driven::Every`] of it, so the run layer asks for its
+/// outcome, which is this one.
+pub struct NotRun<E> {
     inner: E,
-    unbuilt: Arc<BTreeSet<MutantId>>,
+    unrun: Arc<BTreeMap<MutantId, Reason>>,
 }
 
-impl<E> NotInBuild<E> {
-    pub fn new(inner: E, unbuilt: Arc<BTreeSet<MutantId>>) -> Self {
-        NotInBuild { inner, unbuilt }
+impl<E> NotRun<E> {
+    pub fn new(inner: E, unrun: Arc<BTreeMap<MutantId, Reason>>) -> Self {
+        NotRun { inner, unrun }
     }
 
-    /// The plans that are in the build.
+    /// The plans that are to be run.
     fn built(&self, plans: &[MutantPlan]) -> Vec<MutantPlan> {
         plans
             .iter()
-            .filter(|p| !self.unbuilt.contains(&p.id))
+            .filter(|p| !self.unrun.contains_key(&p.id))
             .cloned()
             .collect()
     }
@@ -160,7 +161,7 @@ impl<E> NotInBuild<E> {
         plans
             .iter()
             .map(|p| {
-                if self.unbuilt.contains(&p.id) {
+                if self.unrun.contains_key(&p.id) {
                     Driven::Every
                 } else {
                     found.next().unwrap_or(Driven::Every)
@@ -170,11 +171,11 @@ impl<E> NotInBuild<E> {
     }
 }
 
-impl<E: MutantExecutor> MutantExecutor for NotInBuild<E> {
+impl<E: MutantExecutor> MutantExecutor for NotRun<E> {
     fn run(&mut self, plan: &MutantPlan, budget: Budget) -> Result<Observed, ExecError> {
-        if self.unbuilt.contains(&plan.id) {
+        if let Some(reason) = self.unrun.get(&plan.id) {
             return Ok(Observed::bare(RawOutcome::Unsupported {
-                why: Report::of(&Reason::NotInBuild),
+                why: Report::of(reason),
             }));
         }
         self.inner.run(plan, budget)

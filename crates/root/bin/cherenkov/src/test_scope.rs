@@ -42,6 +42,15 @@ pub enum TestPackages {
 }
 
 impl TestPackages {
+    /// Whether the tests of `package` are among those that judge: its own
+    /// for the mutants of each package, the whole workspace's, or if named.
+    pub fn includes(&self, package: &str) -> bool {
+        match self {
+            TestPackages::Mutated | TestPackages::Workspace => true,
+            TestPackages::Named(names) => names.iter().any(|n| n == package),
+        }
+    }
+
     /// What the command line and the configuration ask for; the command
     /// line has priority.
     pub fn resolve(

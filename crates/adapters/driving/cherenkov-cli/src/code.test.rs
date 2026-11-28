@@ -82,6 +82,7 @@ fn unsupported() -> Vec<(&'static str, Report)> {
         ("no-patch-rule", no_rule()),
         ("no-patch-rule", leaf("unpatchable-condition-mismatch")),
         ("not-in-build", leaf("not-in-build")),
+        ("compile-time-code", leaf("compile-time-code")),
         ("other", leaf("something-new")),
         ("no-breakpoint-site", leaf("unpatchable-no-code-at")),
     ]
@@ -110,6 +111,7 @@ fn test_every_documented_code_of_an_unsupported_mutant_is_pinned() {
         "no-breakpoint-site",
         "no-patch-rule",
         "not-in-build",
+        "compile-time-code",
         "other",
     ];
     let pinned: Vec<&str> = unsupported().iter().map(|(code, _)| *code).collect();

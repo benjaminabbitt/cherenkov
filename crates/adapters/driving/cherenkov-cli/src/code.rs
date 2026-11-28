@@ -20,6 +20,10 @@ const DOES_NOT_COMPILE: &str = "does-not-compile";
 /// gave) never outranks why the evaluator refused.
 const UNSUPPORTED: &[(&str, &[&str])] = &[
     ("not-in-build", &["cherenkov-exec-dap-not-in-build"]),
+    (
+        "compile-time-code",
+        &["cherenkov-exec-dap-compile-time-code"],
+    ),
     ("inlined", &["cherenkov-exec-dap-inlined"]),
     ("generic-copies", &["cherenkov-exec-dap-generic-copies"]),
     ("evaluation-hung", &["cherenkov-exec-dap-evaluation-hung"]),

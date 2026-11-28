@@ -630,6 +630,10 @@ pub struct Package {
     /// The packages it depends on by path (the workspace's own, as far as
     /// they are in it).
     pub deps: Vec<String>,
+    /// Where the package's code runs inside rustc, not in a test program: a
+    /// proc-macro target's source directory and a build script's file, by
+    /// the target kinds `proc-macro` and `custom-build` of `cargo metadata`.
+    pub compile_time: Vec<PathBuf>,
 }
 
 /// The members of `dir`'s Cargo workspace, from `cargo metadata`.
@@ -656,7 +660,32 @@ pub fn packages_from_metadata(meta: &Value) -> Vec<Package> {
                 name: p["name"].as_str()?.to_string(),
                 dir: manifest.parent()?.to_path_buf(),
                 deps,
+                compile_time: compile_time_paths(p),
             })
+        })
+        .collect()
+}
+
+/// The paths of `package`'s targets whose code runs inside rustc: a
+/// proc-macro's source directory (its modules are below it) and a build
+/// script's own file.
+fn compile_time_paths(package: &Value) -> Vec<PathBuf> {
+    let kind = |t: &Value, wanted: &str| {
+        t["kind"]
+            .as_array()
+            .is_some_and(|k| k.iter().any(|k| k == wanted))
+    };
+    package["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let src = PathBuf::from(t["src_path"].as_str()?);
+            if kind(t, "proc-macro") {
+                Some(src.parent()?.to_path_buf())
+            } else {
+                kind(t, "custom-build").then_some(src)
+            }
         })
         .collect()
 }

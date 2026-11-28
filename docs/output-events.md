@@ -122,7 +122,9 @@ One per mutant, in completion order. Self-contained:
   `evaluator-cannot-apply`, `debugger-failed` (the debugger session failed
   on this mutant), `no-breakpoint-site`, `no-patch-rule`, `not-in-build` (the mutant's file is
   not compiled in this build: a cfg or a cargo feature is off; `mutants.toml`'s
-  `features`, `all_features` or `no_default_features` select them), `other`. For
+  `features`, `all_features` or `no_default_features` select them),
+  `compile-time-code` (the code runs inside rustc: a build script, or a
+  proc-macro crate whose own tests are not among the run's tests), `other`. For
   `unviable`: `no-default`, `does-not-compile`. A hung mutant is `timeout`,
   decided in a few seconds: a run's budget is five times the unmutated run,
   two seconds at least (three times that for a run that evaluates at every

@@ -14,6 +14,8 @@ use cherenkov_exec_dap::gdb::{GdbConfig, GdbExecutor};
 use cherenkov_exec_dap::isa::Isa;
 use cherenkov_exec_dap::libtest::list_tests;
 use cherenkov_exec_dap::progress::Compiling;
+use cherenkov_exec_dap::reason::Reason;
+use cherenkov_exec_dap::routing::NotRun;
 use cherenkov_exec_dap::routing::OnlyJudged;
 use cherenkov_exec_dap::toolchain::{
     Package, TestProgram, build_go_test_binary, build_rust_test_programs_of,
@@ -39,6 +41,7 @@ use crate::checkout::{Snapshot, written_since};
 use crate::phases::Phases;
 use crate::selection::{Selection, plan_selected};
 use crate::test_scope::{Scope, records_changed_tests_only};
+use crate::unrun;
 use cherenkov_cli::error::CliError;
 use cherenkov_cli::notice::{Notice, Say, tenths};
 use cherenkov_cli::output::{self, Listed};
@@ -192,6 +195,21 @@ fn narrowed(plans: Vec<MutantPlan>, asked: &Asked) -> Result<Vec<MutantPlan>, Cl
     }
 }
 
+/// The unrun mutants, narrowed to the diff when one was given.
+fn narrowed_unrun(
+    unrun: Vec<(MutantPlan, Reason)>,
+    asked: &Asked,
+) -> Result<Vec<(MutantPlan, Reason)>, CliError> {
+    let kept: BTreeSet<MutantId> = narrowed(unrun.iter().map(|(p, _)| p.clone()).collect(), asked)?
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    Ok(unrun
+        .into_iter()
+        .filter(|(p, _)| kept.contains(&p.id))
+        .collect())
+}
+
 fn unreadable(path: &Path, e: &dyn std::fmt::Display) -> CliError {
     CliError::Unreadable {
         path: path.display().to_string(),
@@ -267,13 +285,19 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
     })
     .map_err(toolchain)?;
     let canonical = root.canonicalize().map_err(|e| unreadable(root, &e))?;
-    let every: Vec<MutantPlan> = plan_language(root, "rust", asked.sets, &tools.selection)?
-        .into_iter()
-        .filter(|p| code.binary_search(&canonical.join(&p.file)).is_ok())
-        .collect();
+    let packages = workspace_packages(&cargo, root).map_err(toolchain)?;
+    let split = unrun::split(
+        plan_language(root, "rust", asked.sets, &tools.selection)?,
+        &code,
+        &canonical,
+        &packages,
+        &tools.selection.test_packages,
+    );
+    let every = split.runnable;
+    let unrun = narrowed_unrun(split.unrun, asked)?;
+    let reasons = Arc::new(unrun::reasons(&unrun));
     // Changed application code: the mutants in the diff.
     let changed_code = narrowed(every.clone(), asked)?;
-    let packages = workspace_packages(&cargo, root).map_err(toolchain)?;
     let scope = Scope::of(
         &tools.selection.test_packages,
         &changed_code,
@@ -283,7 +307,8 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
     // Changed tests: the mutants of what they can reach, judged by them.
     let changed_tests = diff_tests(asked)?;
     let scope = scope.with_changed_tests(&changed_tests, &every, &packages, &canonical);
-    let own = changed_code.clone();
+    let unrun_plans: Vec<MutantPlan> = unrun.into_iter().map(|(p, _)| p).collect();
+    let own = [changed_code.clone(), unrun_plans.clone()].concat();
     let plans = scope.plans_to_run(changed_code, &every);
     let mut programs = timed(asked.say, "build", || {
         build_programs(&cargo, root, tools, &scope, &mut |c| {
@@ -335,10 +360,9 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
                     .with_default_facts(facts.clone())
                     .with_toolchain(support_toolchain);
                 let executor = RustcRejects::new(executor, rejected.clone());
-                Box::new(
-                    OnlyJudged::new(executor, routed.judged.clone())
-                        .with_changed(routed.only_changed.clone(), routed.changed.clone()),
-                ) as Box<dyn MutantExecutor + Send>
+                let judging = OnlyJudged::new(executor, routed.judged.clone())
+                    .with_changed(routed.only_changed.clone(), routed.changed.clone());
+                Box::new(NotRun::new(judging, reasons.clone())) as Box<dyn MutantExecutor + Send>
             })
             .collect()
     };
@@ -346,6 +370,7 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
         .jobs
         .unwrap_or_else(|| machine_jobs(asked.say, &programs));
     let sets = (0..jobs.max(1)).map(|_| set()).collect();
+    let plans = [plans, unrun_plans].concat();
     on_run_layer(asked, "rust", &plans, &own, workers_of(sets, jobs))
 }
 
@@ -842,6 +867,7 @@ mod tests {
             name: name.to_string(),
             dir: PathBuf::from(format!("/w/{name}")),
             deps: Vec::new(),
+            compile_time: Vec::new(),
         }
     }
 

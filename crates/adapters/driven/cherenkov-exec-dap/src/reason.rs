@@ -55,6 +55,9 @@ pub enum Reason {
     /// The mutant's file is not compiled in this build: a cfg or a cargo
     /// feature is off.
     NotInBuild,
+    /// The mutant's code runs inside rustc (a proc-macro or a build script),
+    /// which no test program of this run observes.
+    CompileTimeCode,
 }
 
 impl std::fmt::Display for Reason {
@@ -96,6 +99,7 @@ impl Diagnostic for Reason {
             Reason::UnresolvedInSource { .. } => code!("unresolved-in-source"),
             Reason::RustcRejects { .. } => code!("rustc-rejects"),
             Reason::NotInBuild => code!("not-in-build"),
+            Reason::CompileTimeCode => code!("compile-time-code"),
         }
     }
 
@@ -138,7 +142,8 @@ impl Diagnostic for Reason {
             | Reason::NoTierBEvaluator
             | Reason::NoCode
             | Reason::NeverExecuted
-            | Reason::NotInBuild => Vec::new(),
+            | Reason::NotInBuild
+            | Reason::CompileTimeCode => Vec::new(),
         }
     }
 }

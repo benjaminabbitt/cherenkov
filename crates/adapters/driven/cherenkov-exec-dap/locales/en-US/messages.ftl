@@ -85,6 +85,7 @@ cherenkov-exec-dap-never-executed = the selected tests never execute the mutated
 cherenkov-exec-dap-unresolved-in-source = { $value } does not compile in the source: cannot find { $names } in this scope
 cherenkov-exec-dap-rustc-rejects = rustc rejects the mutant: { $detail }
 cherenkov-exec-dap-not-in-build = file not compiled in this build: a cfg or cargo feature is off
+cherenkov-exec-dap-compile-time-code = code run at compile time (a proc-macro or build script) is not observed by this run's tests
 
 # Why a value is not built from its type's layout.
 

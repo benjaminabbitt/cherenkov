@@ -156,15 +156,41 @@ fn test_a_workspace_s_packages_are_its_members_names_and_directories() {
             Package {
                 name: "calc-core".into(),
                 dir: PathBuf::from("/w/crates/core"),
-                deps: vec![]
+                deps: vec![],
+                compile_time: vec![]
             },
             Package {
                 name: "calc".into(),
                 dir: PathBuf::from("/w"),
-                deps: vec!["calc-core".into()]
+                deps: vec!["calc-core".into()],
+                compile_time: vec![]
             },
         ]
     );
+}
+
+#[test]
+fn test_the_code_that_runs_inside_rustc_is_found_by_target_kind_not_by_name() {
+    use cherenkov_exec_dap::toolchain::packages_from_metadata;
+    let meta: serde_json::Value = serde_json::json!({"packages": [
+        {"name": "plain", "manifest_path": "/w/plain/Cargo.toml", "dependencies": [],
+         "targets": [{"kind": ["lib"], "src_path": "/w/plain/src/lib.rs"}]},
+        {"name": "derive", "manifest_path": "/w/derive/Cargo.toml", "dependencies": [],
+         "targets": [{"kind": ["proc-macro"], "src_path": "/w/derive/src/lib.rs"},
+                     {"kind": ["custom-build"], "src_path": "/w/derive/build.rs"}]},
+        {"name": "macros-by-name", "manifest_path": "/w/m/Cargo.toml", "dependencies": [],
+         "targets": [{"kind": ["lib"], "src_path": "/w/m/src/lib.rs"}]}
+    ]});
+    let packages = packages_from_metadata(&meta);
+    assert!(packages[0].compile_time.is_empty());
+    assert_eq!(
+        packages[1].compile_time,
+        [
+            PathBuf::from("/w/derive/src"),
+            PathBuf::from("/w/derive/build.rs")
+        ]
+    );
+    assert!(packages[2].compile_time.is_empty());
 }
 
 #[test]
@@ -175,11 +201,13 @@ fn test_a_file_belongs_to_the_package_with_the_deepest_directory_above_it() {
             name: "calc".into(),
             dir: PathBuf::from("/w"),
             deps: vec![],
+            compile_time: vec![],
         },
         Package {
             name: "calc-core".into(),
             dir: PathBuf::from("/w/crates/core"),
             deps: vec![],
+            compile_time: vec![],
         },
     ];
     let of = |f: &str| package_of(&packages, std::path::Path::new(f));
