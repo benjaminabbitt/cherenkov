@@ -456,8 +456,15 @@ impl GdbSession {
         self.dap.response(launch, REQUEST).map_err(err("launch"))?;
         let stopped = self
             .dap
-            .wait_event("stopped", REQUEST)
+            .wait_any_event(&["stopped", "exited"], REQUEST)
             .map_err(err("stop at main"))?;
+        if stopped["event"] == "exited" {
+            let body: ExitedEventBody =
+                serde_json::from_value(stopped["body"].clone()).map_err(err("exited event"))?;
+            return Err(ExecError::of(&Session::ExitedBeforeMain {
+                code: i64::from(body.exit_code),
+            }));
+        }
         let body: StoppedEventBody =
             serde_json::from_value(stopped["body"].clone()).map_err(err("stopped event"))?;
         self.thread = body.thread_id.map_or(1, i64::from);
@@ -1244,6 +1251,10 @@ impl Launcher for GdbConfig {
 
     fn binary(&self) -> Option<&Path> {
         Some(&self.test_binary)
+    }
+
+    fn listed_tests(&self) -> Option<Vec<String>> {
+        crate::libtest::list_tests(&self.test_binary, self.cwd.as_deref(), &self.env)
     }
 
     fn tests_of(&self, output: &str) -> Vec<TestReport> {

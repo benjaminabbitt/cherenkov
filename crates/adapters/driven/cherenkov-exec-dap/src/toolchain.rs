@@ -406,7 +406,9 @@ pub fn dep_info_sources(text: &str, root: &Path) -> Vec<PathBuf> {
 /// The environment `cargo test` runs a test program with, beyond the
 /// caller's own: cargo's runtime variables, and rustup's toolchain pin
 /// (`toolchain`, when rustup chose one), which nested `cargo` and `rustc`
-/// calls inherit.
+/// calls inherit, and the loader's search path (`LD_LIBRARY_PATH`), which a
+/// binary that links libstd dynamically (a proc-macro crate's tests) cannot
+/// start without.
 pub fn cargo_test_env(
     program: &TestProgram,
     cargo: &Path,
@@ -424,7 +426,48 @@ pub fn cargo_test_env(
     if let Some(t) = toolchain {
         env.push(("RUSTUP_TOOLCHAIN".to_string(), t.to_string()));
     }
+    let libdir = target_libdir(toolchain);
+    let existing = std::env::var(LIBRARY_PATH_VAR).ok();
+    env.push((
+        LIBRARY_PATH_VAR.to_string(),
+        library_path(&program.binary, libdir.as_deref(), existing.as_deref()),
+    ));
     env
+}
+
+/// The variable the loader reads for its search path. Linux only: the
+/// executors drive GDB, and macOS's `DYLD_FALLBACK_LIBRARY_PATH` is deferred.
+const LIBRARY_PATH_VAR: &str = "LD_LIBRARY_PATH";
+
+/// The loader's search path `cargo test` gives a test program, in cargo's
+/// order (`Compilation::fill_env`, `src/cargo/core/compiler/compilation.rs`;
+/// confirmed by printing `LD_LIBRARY_PATH` from a test run, evidence in
+/// `.plan/dylib-launch/cargo-ld-order.txt`): the target's profile directory,
+/// its `deps`, the toolchain's target libdir, then the caller's own path.
+/// `binary` is a test executable in `deps`.
+pub fn library_path(binary: &Path, libdir: Option<&Path>, existing: Option<&str>) -> String {
+    let deps = binary.parent();
+    let root = deps.and_then(Path::parent);
+    let ours = [root, deps, libdir].into_iter().flatten();
+    let theirs = existing.filter(|e| !e.is_empty());
+    ours.map(|p| p.display().to_string())
+        .chain(theirs.map(String::from))
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// What `rustc --print target-libdir` says under rustup's `toolchain`: where
+/// the toolchain's `libstd` shared library is. `None` when rustc does not say.
+fn target_libdir(toolchain: Option<&str>) -> Option<PathBuf> {
+    let mut rustc = Command::new("rustc");
+    rustc.args(["--print", "target-libdir"]);
+    if let Some(t) = toolchain {
+        rustc.env("RUSTUP_TOOLCHAIN", t);
+    }
+    let out = rustc.output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let dir = text.trim();
+    (out.status.success() && !dir.is_empty()).then(|| PathBuf::from(dir))
 }
 
 /// The toolchain rustup chooses in `dir` (`rust-toolchain.toml`, an

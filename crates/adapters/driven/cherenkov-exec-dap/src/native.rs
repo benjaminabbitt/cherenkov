@@ -283,6 +283,11 @@ pub trait Launcher {
     fn binary(&self) -> Option<&Path> {
         None
     }
+    /// The tests the program lists, as the run would start it (its working
+    /// directory and environment). None when it lists none.
+    fn listed_tests(&self) -> Option<Vec<String>> {
+        None
+    }
     /// The tests the program's output reports, with how each failed.
     /// None when the launcher cannot read its program's output.
     fn tests_of(&self, _output: &str) -> Vec<TestReport> {
@@ -1409,7 +1414,7 @@ impl<L: Launcher> TierPExecutor<L> {
             driven: None,
         };
         // The binary's tests by the runner's names, to tell them on the stack.
-        let Some(tests) = self.launcher.binary().and_then(crate::libtest::list_tests) else {
+        let Some(tests) = self.launcher.listed_tests() else {
             return Ok(every_test(None, NotRecorded::NoTestList));
         };
         let count = Some(tests.len());

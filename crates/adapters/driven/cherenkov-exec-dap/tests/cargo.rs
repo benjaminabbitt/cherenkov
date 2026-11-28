@@ -317,3 +317,102 @@ fn test_a_cargo_test_build_that_fails_is_an_error() {
     assert_eq!(error.code(), "cherenkov-exec-dap-toolchain-failed");
     assert!(error.to_string().contains("cargo test --no-run"), "{error}");
 }
+
+// --- The loader's search path of a test program (`cargo test` sets it).
+
+#[test]
+fn test_a_test_program_s_loader_path_is_cargo_s_then_the_callers() {
+    use cherenkov_exec_dap::toolchain::library_path;
+    let binary = std::path::Path::new("/t/target/debug/deps/calc-6a9d");
+    assert_eq!(
+        library_path(
+            binary,
+            Some(std::path::Path::new("/rust/lib")),
+            Some("/mine:/yours")
+        ),
+        "/t/target/debug:/t/target/debug/deps:/rust/lib:/mine:/yours"
+    );
+    assert_eq!(
+        library_path(binary, None, None),
+        "/t/target/debug:/t/target/debug/deps"
+    );
+}
+
+#[test]
+fn test_cargo_test_env_puts_the_toolchain_libraries_on_the_loader_path() {
+    use cherenkov_exec_dap::toolchain::cargo_test_env;
+    let program = TestProgram {
+        binary: PathBuf::from("/t/target/debug/deps/calc-6a9d"),
+        package_dir: PathBuf::from("/w/crates/calc"),
+    };
+    let env = cargo_test_env(&program, std::path::Path::new("/bin/cargo"), None);
+    let path = env
+        .iter()
+        .find(|(n, _)| n == "LD_LIBRARY_PATH")
+        .expect("a test program that links libstd dynamically needs the loader path")
+        .1
+        .clone();
+    assert!(
+        path.starts_with("/t/target/debug:/t/target/debug/deps:"),
+        "{path}"
+    );
+    assert!(
+        path.contains("rustlib"),
+        "the toolchain's target libdir: {path}"
+    );
+}
+
+/// A proc-macro crate's tests link libstd dynamically: the binary cannot
+/// start without the loader path `cargo test` gives it.
+#[test]
+fn test_a_proc_macro_crate_s_tests_are_listed_with_the_environment_of_the_run() {
+    use cherenkov_exec_dap::libtest::list_tests;
+    use cherenkov_exec_dap::toolchain::{build_rust_test_programs, cargo_test_env};
+    let dir = test_dir::TestDir::new("proc-macro-tests");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"pm\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+         [lib]\nproc-macro = true\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/lib.rs"), "#[test]\nfn test_it_runs() {}\n").unwrap();
+    let cargo = std::path::Path::new("cargo");
+    let programs = build_rust_test_programs(cargo, &dir).unwrap();
+    let program = &programs[0];
+    // The premise, with the loader path of this very `cargo test` removed.
+    let bare = std::process::Command::new(&program.binary)
+        .arg("--list")
+        .env_remove("LD_LIBRARY_PATH")
+        .output()
+        .unwrap();
+    assert_eq!(
+        bare.status.code(),
+        Some(127),
+        "without cargo's environment the loader refuses the binary"
+    );
+    let env = cargo_test_env(program, cargo, None);
+    assert_eq!(
+        list_tests(
+            &program.binary,
+            Some(&program.package_dir),
+            &ours_alone(&env)
+        ),
+        Some(vec!["test_it_runs".to_string()])
+    );
+}
+
+/// `env` with the loader path cut to what Cherenkov adds (the profile
+/// directory, `deps` and the target libdir), not the path this test run
+/// inherits from its own `cargo test`.
+fn ours_alone(env: &[(String, String)]) -> Vec<(String, String)> {
+    env.iter()
+        .map(|(k, v)| match k.as_str() {
+            "LD_LIBRARY_PATH" => (
+                k.clone(),
+                v.split(':').take(3).collect::<Vec<_>>().join(":"),
+            ),
+            _ => (k.clone(), v.clone()),
+        })
+        .collect()
+}

@@ -510,3 +510,37 @@ fn test_a_dropped_gdb_session_leaves_no_debugger_or_inferior_behind() {
         "the inferior {inferior} outlived the dropped session"
     );
 }
+
+/// The loader refuses the program (a library not found): GDB reports it
+/// `exited` with code 127 and never `stopped`. The launch says so at once,
+/// not after the wait for a stop.
+#[test]
+fn test_a_program_that_exits_before_main_is_reported_as_such() {
+    let dir = TestDir::new("cherenkov-gdb-fake-premain");
+    let gdb = dir.join("gdb");
+    let script = FAKE_GDB.replace("__PLAY__", "[]").replace(
+        r#"event("stopped", {"reason": "breakpoint", "threadId": 1})"#,
+        r#"event("exited", {"exitCode": 127})"#,
+    );
+    std::fs::write(&gdb, script).unwrap();
+    std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = GdbConfig {
+        gdb,
+        test_binary: Path::new("/nonexistent/tests").to_path_buf(),
+        test_args: Vec::new(),
+        cwd: None,
+        env: Vec::new(),
+        source_root: None,
+    };
+    let started = std::time::Instant::now();
+    let why = GdbSession::start(&config)
+        .err()
+        .expect("a program that never reached main is not a session")
+        .to_string();
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "waited for a stop"
+    );
+    assert!(why.contains("exited-before-main"), "{why}");
+    assert!(why.contains("127"), "{why}");
+}

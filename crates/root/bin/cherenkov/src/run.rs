@@ -303,7 +303,7 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
     });
     let routed: Vec<Routed> = programs
         .iter()
-        .map(|program| routed(asked, &packages, &scope, program))
+        .map(|program| routed(asked, &cargo, &packages, &scope, program))
         .collect();
     // One executor per test program for each worker; every worker has its
     // own GDB sessions. A program judges the mutants routed to it.
@@ -361,10 +361,22 @@ struct Routed {
 
 /// `program`'s routing. When nothing but changed tests judge here, the
 /// program is baselined and recorded with those tests alone.
-fn routed(asked: &Asked, packages: &[Package], scope: &Scope, program: &TestProgram) -> Routed {
+fn routed(
+    asked: &Asked,
+    cargo: &Path,
+    packages: &[Package],
+    scope: &Scope,
+    program: &TestProgram,
+) -> Routed {
     let package = package_of(packages, &program.package_dir).unwrap_or_default();
     let (judged, only_changed) = (scope.judged_by(package), scope.only_changed(package));
-    let listed = list_tests(&program.binary).unwrap_or_default();
+    // As the run starts it: its package's directory, cargo's environment.
+    let env = cargo_test_env(
+        program,
+        cargo,
+        rustup_toolchain(&program.package_dir).as_deref(),
+    );
+    let listed = list_tests(&program.binary, Some(&program.package_dir), &env).unwrap_or_default();
     let changed = libtest_names(&listed, &scope.changed_in(package));
     let skips = &asked.tools.selection.skip_tests;
     let test_args = if records_changed_tests_only(&judged, &only_changed, &changed, asked.tests) {
@@ -857,7 +869,13 @@ mod tests {
             &[package("a")],
             Path::new("/w"),
         );
-        let routed = routed(&asked, &[package("a")], &scope, &program);
+        let routed = routed(
+            &asked,
+            Path::new("cargo"),
+            &[package("a")],
+            &scope,
+            &program,
+        );
         assert_eq!(routed.test_args, ["--skip", "bus::slow", "--exact"]);
     }
 

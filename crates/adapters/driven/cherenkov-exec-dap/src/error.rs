@@ -151,6 +151,9 @@ pub enum Session {
     },
     /// The debugger cannot restart with the tests selected.
     NoRestart,
+    /// The program exited, with `code`, before it reached `main`: the
+    /// loader refused it (a shared library it needs was not found).
+    ExitedBeforeMain { code: i64 },
     /// The session was ended from outside (the run failed elsewhere).
     Cancelled,
 }
@@ -180,6 +183,7 @@ impl Diagnostic for Session {
             Session::PatchMismatch { .. } => code!("session-patch-mismatch"),
             Session::WriteMismatch { .. } => code!("session-write-mismatch"),
             Session::NoRestart => code!("session-no-restart"),
+            Session::ExitedBeforeMain { .. } => code!("session-exited-before-main"),
             Session::Cancelled => code!("session-cancelled"),
         }
     }
@@ -222,6 +226,7 @@ impl Diagnostic for Session {
             Session::WriteMismatch { wrote, addr, back } => {
                 vec![text("wrote", wrote), text("addr", addr), text("back", back)]
             }
+            Session::ExitedBeforeMain { code } => vec![("code", Arg::from(*code))],
             Session::NoRestart | Session::Cancelled => Vec::new(),
         }
     }
@@ -401,6 +406,7 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             back: s(),
         }),
         Box::new(Session::NoRestart),
+        Box::new(Session::ExitedBeforeMain { code: 0 }),
         Box::new(Session::Cancelled),
         Box::new(NotRecorded::NoTestList),
         Box::new(NotRecorded::NothingRecorded),

@@ -171,13 +171,22 @@ pub fn listed(stdout: &str) -> Vec<String> {
         .collect()
 }
 
-/// The tests of a libtest binary, by running it with `--list`; `None`
-/// when it does not run or is not one.
-pub fn list_tests(binary: &std::path::Path) -> Option<Vec<String>> {
-    let out = std::process::Command::new(binary)
+/// The tests of a libtest binary, by running it with `--list` in `cwd` and
+/// with `env` over the caller's (as the run gives it); `None` when it does
+/// not run or is not one.
+pub fn list_tests(
+    binary: &std::path::Path,
+    cwd: Option<&std::path::Path>,
+    env: &[(String, String)],
+) -> Option<Vec<String>> {
+    let mut command = std::process::Command::new(binary);
+    command
         .args(["--list", "--format", "terse"])
-        .output()
-        .ok()?;
+        .envs(env.iter().map(|(k, v)| (k, v)));
+    if let Some(cwd) = cwd {
+        command.current_dir(cwd);
+    }
+    let out = command.output().ok()?;
     out.status
         .success()
         .then(|| listed(&String::from_utf8_lossy(&out.stdout)))
