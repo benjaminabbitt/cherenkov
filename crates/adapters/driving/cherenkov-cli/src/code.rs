@@ -19,6 +19,7 @@ const DOES_NOT_COMPILE: &str = "does-not-compile";
 /// the more specific cause: a refusal that rides along (the reason tier P
 /// gave) never outranks why the evaluator refused.
 const UNSUPPORTED: &[(&str, &[&str])] = &[
+    ("not-in-build", &["cherenkov-exec-dap-not-in-build"]),
     ("inlined", &["cherenkov-exec-dap-inlined"]),
     ("generic-copies", &["cherenkov-exec-dap-generic-copies"]),
     ("evaluation-hung", &["cherenkov-exec-dap-evaluation-hung"]),
