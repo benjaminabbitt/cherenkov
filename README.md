@@ -195,6 +195,16 @@ so a verdict is read as judged without them.
 
 `--operators` defaults to `cargo-mutants` for Rust and `breadth` for Go and Python. `--exclude GLOB` skips more files.
 
+### Cargo features (Rust)
+
+Like cargo-mutants, a run enables no cargo feature beyond the defaults. The
+project chooses in `.cargo/mutants.toml`: `features = ["a", "b"]`,
+`all_features = true` and `no_default_features = true` become `--features a,b`,
+`--all-features` and `--no-default-features` on every cargo call, beside
+`additional_cargo_args` and the command line's `--cargo-arg` (all apply). A mutant
+in a file the build does not compile (its feature or cfg is off) is decided
+`unsupported` with the reason code `not-in-build`, never dropped silently.
+
 ### Which tests judge a mutant (Rust workspaces)
 
 As in cargo-mutants (`docs/test-scope.md`): a mutant is judged by the tests

@@ -222,6 +222,42 @@ fn test_test_package_is_a_list_of_packages_to_judge_by_and_not_an_argument_for_c
     assert_eq!(selection.cargo_args, ["--locked"]);
 }
 
+#[test]
+fn test_the_configuration_s_features_reach_cargo_as_one_features_argument() {
+    let selection = loaded("features = [\"a\", \"b\"]\n", SelectArgs::default());
+    assert_eq!(selection.cargo_args, ["--features", "a,b"]);
+}
+
+#[test]
+fn test_the_configuration_s_all_features_and_no_default_features_reach_cargo() {
+    let selection = loaded(
+        "all_features = true\nno_default_features = true\n",
+        SelectArgs::default(),
+    );
+    assert_eq!(
+        selection.cargo_args,
+        ["--all-features", "--no-default-features"]
+    );
+}
+
+#[test]
+fn test_a_configuration_with_no_features_gives_cargo_none_and_false_gives_none() {
+    let selection = loaded(
+        "features = []\nall_features = false\nno_default_features = false\n",
+        SelectArgs::default(),
+    );
+    assert!(selection.cargo_args.is_empty());
+}
+
+#[test]
+fn test_the_configuration_s_features_follow_its_additional_cargo_args() {
+    let selection = loaded(
+        "additional_cargo_args = [\"--locked\"]\nfeatures = [\"a\"]\n",
+        SelectArgs::default(),
+    );
+    assert_eq!(selection.cargo_args, ["--locked", "--features", "a"]);
+}
+
 /// app depends on core; util on nothing.
 fn deps_of(name: &str) -> Vec<String> {
     match name {

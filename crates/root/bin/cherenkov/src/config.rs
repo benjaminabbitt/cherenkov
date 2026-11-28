@@ -1,5 +1,8 @@
 //! `.cargo/mutants.toml`, cargo-mutants' configuration file, and what of it
-//! applies here. Every key cargo-mutants has is accepted; those that only
+//! applies here (`features`, `all_features` and `no_default_features` reach
+//! every cargo call as `--features`, `--all-features` and
+//! `--no-default-features`, beside `additional_cargo_args` and `--cargo-arg`).
+//! Every key cargo-mutants has is accepted; those that only
 //! steer its own build and test runs (`gitignore`, `copy_target`,
 //! `cap_lints`, ...) are ignored. `test_package` and `test_workspace` choose
 //! which packages' tests judge a mutant (`test_scope.rs`,
@@ -19,6 +22,13 @@ use cherenkov_cli::error::CliError;
 pub struct Config {
     /// Arguments for every cargo invocation (`cargo build`, `cargo test`).
     pub additional_cargo_args: Vec<String>,
+    /// Cargo features to enable in every cargo invocation (`--features`).
+    /// cargo-mutants enables none by default.
+    pub features: Vec<String>,
+    /// Enable every feature of every package (`--all-features`).
+    pub all_features: bool,
+    /// Do not enable the default features (`--no-default-features`).
+    pub no_default_features: bool,
     /// Keep only the mutants of files matching these globs.
     pub examine_globs: Vec<String>,
     /// Keep only the mutants whose name matches one of these regexes.
@@ -42,6 +52,24 @@ pub struct Config {
     /// Scale test timeouts. Cherenkov sets its own timeouts, so this is
     /// read and not used.
     pub timeout_multiplier: Option<f64>,
+}
+
+impl Config {
+    /// The arguments for every cargo invocation: `additional_cargo_args`,
+    /// then the feature keys as the flags they stand for.
+    pub fn cargo_args(&self) -> Vec<String> {
+        let mut args = self.additional_cargo_args.clone();
+        if !self.features.is_empty() {
+            args.extend(["--features".to_string(), self.features.join(",")]);
+        }
+        if self.all_features {
+            args.push("--all-features".to_string());
+        }
+        if self.no_default_features {
+            args.push("--no-default-features".to_string());
+        }
+        args
+    }
 }
 
 /// Where the project's configuration is: `.cargo/mutants.toml`, else

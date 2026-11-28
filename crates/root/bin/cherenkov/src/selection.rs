@@ -192,7 +192,7 @@ impl Selection {
             include_tests: args.include_tests,
             exclude_globs,
             skip_calls,
-            cargo_args: config.additional_cargo_args.clone(),
+            cargo_args: config.cargo_args(),
             test_packages,
             skip_tests: both(&args.skip_test, &config.skip_test),
             examine_globs: if examine.is_empty() {
