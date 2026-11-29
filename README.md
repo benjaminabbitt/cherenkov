@@ -28,9 +28,11 @@ against cargo-mutants 26.2.0.
 | ctxloom `address.rs` | 51 | 89.6 s | about 13 s | both 51/51 |
 | fixture `rust-ops` | | 34.8 s | 8.0 s | same verdicts |
 
-On the `deps` package Cherenkov is 16 times faster. The 68 mutants it cannot
-run yet are being closed. The later records, from 2026-11-19 on three angzarr
-packages ([bus](docs/dogfood/2026-11-19-angzarr-bus.md),
+Cherenkov is roughly an order of magnitude faster than cargo-mutants: 16 times on
+the `deps` package above, and 14 and 9 times on other repositories since. The
+factor depends on the project, the machine's load and cargo-mutants' job count.
+The 68 mutants it could not run then are being closed. The later records, from
+2026-11-19 on three angzarr packages ([bus](docs/dogfood/2026-11-19-angzarr-bus.md),
 [embedded](docs/dogfood/2026-11-19-angzarr-embedded.md),
 [ports](docs/dogfood/2026-11-19-angzarr-ports.md)), were taken on a loaded machine
 and compare mutant by mutant; they also list the disagreements.
