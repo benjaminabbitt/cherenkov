@@ -24,6 +24,7 @@ use cherenkov_exec_dap::toolchain::{
     workspace_packages,
 };
 use cherenkov_exec_dap::viability::{self, RustcRejects};
+use cherenkov_jobserver::{Throttle, Throttled};
 use cherenkov_mutation::diff::AddedLines;
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::operator_set::OperatorSet;
@@ -334,6 +335,7 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
         .iter()
         .map(|program| routed(asked, &cargo, &packages, &scope, program))
         .collect();
+    let budget = jobserver_budget(asked.say);
     // One executor per test program for each worker; every worker has its
     // own GDB sessions. A program judges the mutants routed to it.
     let set = || -> Vec<Box<dyn MutantExecutor + Send>> {
@@ -367,7 +369,11 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
                 let executor = RustcRejects::new(executor, rejected.clone());
                 let judging = OnlyJudged::new(executor, routed.judged.clone())
                     .with_changed(routed.only_changed.clone(), routed.changed.clone());
-                Box::new(NotRun::new(judging, reasons.clone())) as Box<dyn MutantExecutor + Send>
+                let executor = NotRun::new(judging, reasons.clone());
+                match &budget {
+                    Some(throttle) => Box::new(Throttled::new(executor, throttle.clone())),
+                    None => Box::new(executor) as Box<dyn MutantExecutor + Send>,
+                }
             })
             .collect()
     };
@@ -690,6 +696,26 @@ fn plan_language(
         .filter(|p| p.lang.as_str() == lang)
         .collect();
     Ok(plan_selected(root, &syntax, &profiles, sets, selection)?.plans)
+}
+
+/// The make jobserver the environment names (`CARGO_MAKEFLAGS`,
+/// `MAKEFLAGS`), joined, when it names one: the workers then each run on a
+/// token of it. Says when it applies, and when it names one that cannot be
+/// joined; with none, the workers are `--jobs` or the machine's.
+fn jobserver_budget(say: &Say) -> Option<Arc<Throttle>> {
+    match cherenkov_jobserver::from_env(|name| std::env::var(name).ok()) {
+        Ok(Some(throttle)) => {
+            say.say(&Notice::Jobserver);
+            Some(Arc::new(throttle))
+        }
+        Ok(None) => None,
+        Err(e) => {
+            say.say(&Notice::JobserverUnusable {
+                cause: e.to_string(),
+            });
+            None
+        }
+    }
 }
 
 /// Workers for a machine with `cpus` and `available` bytes of memory, each

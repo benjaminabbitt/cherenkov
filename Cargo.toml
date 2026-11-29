@@ -16,6 +16,7 @@ cherenkov-mutation = { path = "crates/core/domain/cherenkov-mutation" }
 cherenkov-dap-types = { path = "crates/adapters/driven/cherenkov-dap-types" }
 cherenkov-exec-dap = { path = "crates/adapters/driven/cherenkov-exec-dap" }
 cherenkov-syntax = { path = "crates/adapters/driven/cherenkov-syntax" }
+cherenkov-jobserver = { path = "crates/adapters/driven/cherenkov-jobserver" }
 cherenkov-fs = { path = "crates/adapters/driven/cherenkov-fs" }
 cherenkov-run-wire = { path = "crates/core/wire/cherenkov-run-wire" }
 cherenkov-run-domain = { path = "crates/core/domain/cherenkov-run-domain" }
@@ -68,6 +69,11 @@ globset = "0.4.21"
 regex = "1.13.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+# GNU make's jobserver, as cargo shares it: the tests' own jobserver, to hold
+# the protocol Cherenkov speaks (`cherenkov-jobserver`) against another
+# implementation of it. Production code does not use it: its `from_env` is
+# `unsafe`, which the workspace forbids.
+jobserver = "0.1.35"
 sha2 = "0.11.1"
 streaming-iterator = "0.1.9"
 toml = "1.2.1"

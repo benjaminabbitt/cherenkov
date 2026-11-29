@@ -292,3 +292,22 @@ fn test_the_tenths_of_a_duration_are_rounded() {
     assert_eq!(tenths(std::time::Duration::from_millis(2_450)), 25);
     assert_eq!(tenths(std::time::Duration::ZERO), 0);
 }
+
+#[test]
+fn test_the_jobserver_notices_say_whether_the_workers_are_budgeted() {
+    let cases = [
+        (
+            Notice::Jobserver,
+            "cherenkov: workers share a make jobserver: each runs on a token of it (the process's own, then the jobserver's), so --jobs and the cores bound how many there are, not how many run at once\n",
+        ),
+        (
+            Notice::JobserverUnusable {
+                cause: "jobserver 3,4: No such file or directory".into(),
+            },
+            "cherenkov: the make jobserver in the environment cannot be used (jobserver 3,4: No such file or directory); the workers are not budgeted by it\n",
+        ),
+    ];
+    for (notice, line) in cases {
+        assert_eq!(text(&notice), line, "{notice}");
+    }
+}
