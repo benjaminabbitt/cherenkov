@@ -15,6 +15,9 @@ mod catalog_test;
 mod changed_tests;
 mod checkout;
 mod config;
+#[cfg(test)]
+#[path = "../../../../../test-support/fake_tool.rs"]
+mod fake_tool;
 mod languages;
 mod names;
 mod parts;

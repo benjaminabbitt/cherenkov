@@ -5,6 +5,7 @@
 //! that only the progress callback creates, so a caller that reads cargo's
 //! output only at its end makes the fake fail instead of passing by timing.
 
+#[path = "../../../../../test-support/fake_tool.rs"]
 mod fake_tool;
 
 use std::cell::RefCell;

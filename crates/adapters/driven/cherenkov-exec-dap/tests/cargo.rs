@@ -1,3 +1,4 @@
+#[path = "../../../../../test-support/fake_tool.rs"]
 mod fake_tool;
 
 use coded_diagnostic::Diagnostic;

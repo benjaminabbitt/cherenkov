@@ -2,6 +2,7 @@
 //! forced: a second process holds the script open for writing, as a
 //! sibling thread's forked child does between `fork` and `exec`.
 
+#[path = "../../../../../test-support/fake_tool.rs"]
 mod fake_tool;
 
 use cherenkov_exec_dap::toolchain::workspace_packages;

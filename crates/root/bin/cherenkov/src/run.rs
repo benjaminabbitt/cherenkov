@@ -1008,9 +1008,6 @@ mod tests {
     /// A stand-in for cargo: logs its arguments, answers `test` with one
     /// test program.
     fn fake_cargo(tag: &str) -> (test_dir::TestDir, PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
-        static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = test_dir::TestDir::new(&format!("cherenkov-run-fake-{tag}"));
         let log = dir.join("log");
         let test = r#"{"reason":"compiler-artifact","manifest_path":"/w/a/Cargo.toml","profile":{"test":true},"executable":"/t/a-1"}"#;
@@ -1019,9 +1016,37 @@ mod tests {
             log.display()
         );
         let cargo = dir.join("cargo");
-        std::fs::write(&cargo, script).unwrap();
-        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::fake_tool::install(&cargo, &script);
         (dir, cargo, log)
+    }
+
+    /// A process that holds `path` open for writing until it is killed, as a
+    /// sibling test thread's forked child does between `fork` and `exec`.
+    fn holder_of(path: &Path) -> std::process::Child {
+        let file = std::fs::File::create(path).unwrap();
+        std::process::Command::new("sleep")
+            .arg("60")
+            .stdout(std::process::Stdio::from(file))
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn test_a_fake_cargo_is_installed_only_once_a_holder_of_its_write_descriptor_lets_go() {
+        let dir = test_dir::TestDir::new("cherenkov-run-fake-race");
+        let cargo = dir.join("cargo");
+        let mut holder = holder_of(&cargo);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            holder.kill().unwrap();
+            holder.wait().unwrap();
+        });
+
+        crate::fake_tool::install(&cargo, "#!/bin/sh\necho ok\n");
+        let ran = std::process::Command::new(&cargo).output();
+        release.join().unwrap();
+
+        assert_eq!(String::from_utf8_lossy(&ran.unwrap().stdout), "ok\n");
     }
 
     fn tools() -> Tools {
