@@ -831,3 +831,60 @@ fn test_a_mutant_rustc_rejects_is_asked_for_its_outcome_though_no_test_calls_it(
         "the debugger is not asked about what rustc rejects"
     );
 }
+
+#[test]
+fn test_a_scratch_directory_in_a_shared_target_has_no_percent_sign_in_its_path() {
+    use cherenkov_exec_dap::viability::scratch_dir_in;
+    let got = scratch_dir_in(
+        Some(PathBuf::from("/shared/target")),
+        Path::new("/work/a b/c"),
+    );
+    assert!(!got.to_string_lossy().contains('%'), "{got:?}");
+    assert_ne!(
+        got,
+        scratch_dir_in(
+            Some(PathBuf::from("/shared/target")),
+            Path::new("/work/a b_c")
+        ),
+        "two workspaces keep two scratch directories"
+    );
+}
+
+#[test]
+fn test_a_procedural_macro_dependency_is_checked_in_the_scratch_directory_of_a_shared_target() {
+    use cherenkov_exec_dap::viability::scratch_dir_in;
+    let dir = TestDir::new("viability-proc-macro");
+    let (ws, shared) = (dir.join("ws"), dir.join("shared"));
+    std::fs::create_dir_all(ws.join("m/src")).unwrap();
+    std::fs::create_dir_all(ws.join("app/src")).unwrap();
+    std::fs::write(
+        ws.join("m/Cargo.toml"),
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("m/src/lib.rs"),
+        "#[proc_macro]\npub fn id(i: proc_macro::TokenStream) -> proc_macro::TokenStream { i }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("app/Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nm = { path = \"../m\" }\n",
+    )
+    .unwrap();
+    std::fs::write(ws.join("app/src/lib.rs"), "pub fn one() -> u8 { 1 }\n").unwrap();
+    // The directory a check builds in under a shared target directory: a
+    // linker is given the path of the proc-macro library it writes there.
+    let target = scratch_dir_in(Some(shared), &ws).join("target");
+    let out = std::process::Command::new("cargo")
+        .args(["check", "--offline"])
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(ws.join("app"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
