@@ -195,7 +195,9 @@ struct RunArgs {
     /// as the machine's cores and memory allow. Each worker runs its test
     /// program on one test thread. Under a GNU make jobserver (cargo's
     /// `CARGO_MAKEFLAGS`, `MAKEFLAGS`) the workers running at once are
-    /// also bound by its tokens, shared with the other runs under it.
+    /// also bound by its tokens, shared with the other runs under it; with
+    /// none, by the machine's shared jobserver (every run on it shares the
+    /// cores).
     #[arg(long)]
     jobs: Option<usize>,
     /// An argument for cargo when it builds and checks the tests, as the
@@ -352,6 +354,9 @@ fn main() -> ExitCode {
 
 /// `cherenkov run`: its format and what became of it.
 fn run_command(args: RunArgs, catalog: &Arc<Catalog>) -> (Format, Result<(), CliError>) {
+    // Before the run starts a thread: with no jobserver inherited, the
+    // machine's shared one is joined and named to the builds the run starts.
+    run::join_shared_jobserver();
     let RunArgs {
         dir,
         format,

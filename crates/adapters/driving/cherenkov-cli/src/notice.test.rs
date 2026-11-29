@@ -301,6 +301,19 @@ fn test_the_jobserver_notices_say_whether_the_workers_are_budgeted() {
             "cherenkov: workers share a make jobserver: each runs on a token of it (the process's own, then the jobserver's), so --jobs and the cores bound how many there are, not how many run at once\n",
         ),
         (
+            Notice::SharedJobserver {
+                path: "/run/user/1000/cherenkov/jobserver".into(),
+                size: 8,
+            },
+            "cherenkov: workers share the machine's jobserver (/run/user/1000/cherenkov/jobserver, 8 tokens): each runs on a token of it, so every run on this machine together runs no more than that many workers at once\n",
+        ),
+        (
+            Notice::SharedJobserverUnusable {
+                cause: "the shared jobserver at /x: busy".into(),
+            },
+            "cherenkov: the machine's shared jobserver cannot be used (the shared jobserver at /x: busy); the workers are not budgeted by it\n",
+        ),
+        (
             Notice::JobserverUnusable {
                 cause: "jobserver 3,4: No such file or directory".into(),
             },

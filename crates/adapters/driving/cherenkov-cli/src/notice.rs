@@ -154,6 +154,13 @@ pub enum Notice {
     /// The run is under a GNU make jobserver: its workers each run on one
     /// of its tokens, so several runs and a hook share one CPU budget.
     Jobserver,
+    /// The run joined the per-user shared jobserver at `path` (the
+    /// environment named none): every run on the machine shares its tokens,
+    /// `size` of them.
+    SharedJobserver { path: String, size: u64 },
+    /// The shared jobserver could not be joined or made (`cause`): the
+    /// workers are bounded by `--jobs` and the machine alone.
+    SharedJobserverUnusable { cause: String },
     /// The environment names a jobserver that could not be joined (`cause`):
     /// the workers are bounded by `--jobs` and the machine alone.
     JobserverUnusable { cause: String },
@@ -209,6 +216,8 @@ impl Diagnostic for Notice {
             Notice::Workers { .. } => code!("notice-workers"),
             Notice::WorkersSized { .. } => code!("notice-workers-sized"),
             Notice::Jobserver => code!("notice-jobserver"),
+            Notice::SharedJobserver { .. } => code!("notice-shared-jobserver"),
+            Notice::SharedJobserverUnusable { .. } => code!("notice-shared-jobserver-unusable"),
             Notice::JobserverUnusable { .. } => code!("notice-jobserver-unusable"),
             Notice::InDiff { .. } => code!("notice-in-diff"),
             Notice::InDiffCandidates { .. } => code!("notice-in-diff-candidates"),
@@ -287,6 +296,10 @@ impl Diagnostic for Notice {
                 ("per_worker_mib", (*per_worker_mib).into()),
             ],
             Notice::Jobserver => vec![],
+            Notice::SharedJobserverUnusable { cause } => vec![("cause", cause.as_str().into())],
+            Notice::SharedJobserver { path, size } => {
+                vec![("path", path.as_str().into()), ("size", (*size).into())]
+            }
             Notice::JobserverUnusable { cause } => vec![("cause", cause.as_str().into())],
             Notice::InDiff { skipped } => vec![("skipped", (*skipped).into())],
             Notice::InDiffCandidates { candidates } => vec![("candidates", (*candidates).into())],
@@ -425,7 +438,12 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             per_worker_mib: 512,
         }),
         Box::new(Notice::Jobserver),
+        Box::new(Notice::SharedJobserver {
+            path: "/run/user/1000/cherenkov/jobserver".into(),
+            size: 8,
+        }),
         Box::new(Notice::JobserverUnusable { cause: "c".into() }),
+        Box::new(Notice::SharedJobserverUnusable { cause: "c".into() }),
         Box::new(Notice::InDiff { skipped: 3 }),
         Box::new(Notice::InDiffCandidates { candidates: 7 }),
         Box::new(Notice::SkippedTests {

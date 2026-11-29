@@ -142,7 +142,7 @@ runs a program (the process's own token for one worker, the jobserver's for
 the rest), so any number of runs and a hook under one jobserver run no more
 workers at once than it allows. A run says which applied: the `workers`
 notice for the machine's size, and `workers share a make jobserver` for a
-jobserver. Without one, nothing is bound but `--jobs`. The protocol is the `jobserver` crate's, behind
+jobserver. Without one, the machine's (below). The protocol is the `jobserver` crate's, behind
 `cherenkov-jobserver` (a helper thread asks it for a token when a worker waits
 for one). The workspace's one `unsafe` is there: `inherited()` calls the
 crate's `Client::from_env_ext`, which is `unsafe` because it takes ownership
@@ -150,6 +150,53 @@ of the inherited descriptors; its `// SAFETY:` comment says why that holds
 (joined once, at the start of a run, before the process opens a file of its
 own). `unsafe_code` is `deny` in the workspace lints, that function carries
 the only `allow`, and `tests/unsafe_sites.rs` of that crate counts it.
+
+A run under no jobserver joins the machine's: a per-user GNU make fifo
+jobserver that every `cherenkov run` on the machine shares, so runs started
+from different sessions together run no more workers than the machine has
+cores (`std::thread::available_parallelism` when the first of them made it);
+a run under a jobserver (above) uses that one and never this. It is at
+`$XDG_RUNTIME_DIR/cherenkov/jobserver/` (cleared by the system at the user's
+last logout), else `<temp dir>/cherenkov-<uid>/jobserver/`; made `0700`, and
+refused if it is not the user's own. `fifo` is the jobserver
+(`--jobserver-auth=fifo:PATH`, which the run puts in `MAKEFLAGS`, or in
+`CARGO_MAKEFLAGS` when that is set, so the cargo builds and test programs it
+starts, and make or ninja under them, join the same budget); `create.lock`
+is taken to join, so runs starting together make one fifo and size it once;
+`holders/<pid>-<ns>` is the ledger. A fifo's bytes last only while a process
+holds it open, so the first run to join with no other alive tops the fifo up
+to the cores. A run is under no other client's job, so it has no implicit
+token: every worker runs on one. The `workers share the machine's jobserver`
+notice says so. Repair: each run keeps a holder file locked (`flock`, which
+the OS releases when the process ends, however it ends) whose TOML record
+(`version = 1`, `pid`, `held`; tidemark-versioned, fixed width, overwritten
+in place by one write) says how many tokens it holds. A run joining finds
+the files it can lock, which are dead runs', and, when another run is alive,
+writes their tokens back to the fifo (when none is, the fifo is topped up to
+the cores and their files are dropped). It is approximate where a record and
+the fifo cannot change together: a token is recorded after it is read and
+dropped from the record before it is written back, so a run killed in the
+instant between the two has one token (at most one: a run takes them one at
+a time) that is lost until the next run that finds no other alive rebuilds
+the fifo; a token is never returned twice. Tokens that make, cargo or ninja
+took from the fifo themselves are theirs, not repaired, and nothing repairs
+until a run joins (a run already waiting is not woken by another's death).
+To reset it, end every run and delete the directory. The `jobserver` crate joins a
+fifo only through the environment, and a process cannot change its own
+safely (`set_var` is `unsafe`), so a run that inherited none makes the
+directory and fifo and replaces itself with itself (`CommandExt::exec`: same
+argv, working directory and environment) with the fifo in `MAKEFLAGS` (or
+`CARGO_MAKEFLAGS` when set) and `CHERENKOV_SHARED_JOBSERVER=<dir>`; the new
+process joins it at its start through the same `from_env_ext` as any
+inherited jobserver (the workspace's one `unsafe` operation), and as the
+shared one's member when the marker is valid: it must equal this user's
+directory, which must be the user's own and `0700`, its `fifo` must be a fifo
+the user owns, and the variable the crate read must name exactly that fifo; a
+stray marker is ignored. A re-executed run that does not end in a join is not
+re-executed again (`CHERENKOV_SHARED_JOBSERVER_EXEC`) and says so. If the
+directory cannot be made or the exec fails, the run goes on with no shared
+budget and says so (`the machine's shared jobserver cannot be used`). The
+re-execution starts the program twice, before anything is printed or opened.
 
 Debugger sessions are bounded by the same budget in every phase. Preparation
 prepares `--jobs` programs at once, each on its own thread, and closes a

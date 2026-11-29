@@ -7,15 +7,21 @@
 //! hook, all under the same jobserver, run no more workers at once than its
 //! tokens and their implicit ones. The protocol (pipes, fifos, named
 //! semaphores) is the `jobserver` crate's; this is the seam: the implicit
-//! token, and the one `unsafe` call the crate's `from_env` needs.
+//! token, the one `allow(unsafe_code)` the crate's `from_env` needs, and the
+//! per-user shared jobserver ([`shared`]) a run under none joins.
 
+mod ledger;
+mod shared;
 mod throttled;
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-use jobserver::{Acquired, Client, FromEnvErrorKind, HelperThread};
+use jobserver::{Acquired, Client, FromEnv, FromEnvErrorKind, HelperThread};
 
+use ledger::Ledger;
+pub use shared::{default_location, location, reexec_shared};
 pub use throttled::Throttled;
 
 /// Why a jobserver the environment names could not be joined.
@@ -37,17 +43,27 @@ impl std::error::Error for Unusable {}
 /// (closed or non-pipe descriptors, a path that does not open) is an error:
 /// the run goes on without a budget and says so.
 ///
+/// One it names may be the shared jobserver this process was re-executed
+/// into ([`reexec_shared`]): the marker says so and is validated
+/// ([`shared::marked`]), and then the run joins it as a member ([`shared`]
+/// module: `size` tokens when it makes the fifo) and its [`Throttle`] says
+/// where ([`Throttle::shared_at`]).
+///
 /// Call it once, early (the run does, before it opens anything of its own).
-pub fn from_env() -> Result<Option<Throttle>, Unusable> {
-    match inherited() {
-        Ok(client) => Throttle::new(client).map(Some).map_err(|e| Unusable {
-            cause: e.to_string(),
-        }),
+pub fn from_env(size: usize) -> Result<Option<Throttle>, Unusable> {
+    let found = inherited();
+    let unusable = |cause: String| Unusable { cause };
+    match found.client {
+        Ok(client) => match shared::marked(found.var.as_ref()) {
+            Some(dir) => shared::enter(&dir, client, size.max(1)),
+            None => Throttle::new(client).map_err(|e| unusable(e.to_string())),
+        }
+        .map(Some),
         Err(e) => match e.kind() {
-            FromEnvErrorKind::NoEnvVar | FromEnvErrorKind::NoJobserver => Ok(None),
-            _ => Err(Unusable {
-                cause: e.to_string(),
-            }),
+            FromEnvErrorKind::NoEnvVar | FromEnvErrorKind::NoJobserver => {
+                shared::after_reexec().map_or(Ok(None), |cause| Err(unusable(cause)))
+            }
+            _ => Err(unusable(e.to_string())),
         },
     }
 }
@@ -64,7 +80,7 @@ pub fn from_env() -> Result<Option<Throttle>, Unusable> {
 /// descriptors passed down, if any. It is ok to call this function any
 /// number of times."
 #[allow(unsafe_code)]
-fn inherited() -> Result<Client, jobserver::FromEnvError> {
+fn inherited() -> FromEnv {
     // SAFETY: the process joins the jobserver once, at the start of a run,
     // before it opens any file of its own (`from_env`'s caller is the run's
     // start: the store, the build and the debuggers all come after). The
@@ -72,7 +88,7 @@ fn inherited() -> Result<Client, jobserver::FromEnvError> {
     // parent passed, not ones this process has since opened, so taking
     // ownership of them is sound. `check_pipe` makes the crate refuse a
     // descriptor that is not a pipe.
-    unsafe { Client::from_env_ext(true).client }
+    unsafe { Client::from_env_ext(true) }
 }
 
 /// A token a worker runs on.
@@ -80,10 +96,38 @@ enum Token {
     /// The process's own.
     Implicit,
     /// One of the jobserver's, given back to it when dropped.
-    Given { _acquired: Acquired },
+    Given { _given: Given },
     /// The jobserver failed to give one (its other end is gone): the work
     /// goes on, unbudgeted.
     Unbudgeted,
+}
+
+/// A token of the jobserver a worker holds. In the shared jobserver the
+/// run's ledger says so while it does: recorded when read, and dropped from
+/// the record before it is written back (field order: `drop` runs first).
+struct Given {
+    ledger: Option<Arc<Ledger>>,
+    _acquired: Acquired,
+}
+
+impl Given {
+    fn new(acquired: Acquired, ledger: Option<Arc<Ledger>>) -> Given {
+        if let Some(ledger) = &ledger {
+            ledger.took();
+        }
+        Given {
+            ledger,
+            _acquired: acquired,
+        }
+    }
+}
+
+impl Drop for Given {
+    fn drop(&mut self) {
+        if let Some(ledger) = &self.ledger {
+            ledger.returned();
+        }
+    }
 }
 
 /// What the waiting workers and the helper thread share.
@@ -130,6 +174,10 @@ impl Tokens {
 pub struct Throttle {
     tokens: Arc<Tokens>,
     helper: Mutex<HelperThread>,
+    /// Keeps the run's place in the shared jobserver's ledger while it lives.
+    _ledger: Option<Arc<Ledger>>,
+    /// The shared jobserver's directory, when this is a member of it.
+    shared: Option<PathBuf>,
 }
 
 /// The right to run one worker. Dropping it gives the token back.
@@ -142,16 +190,45 @@ impl Throttle {
     /// The budget `client`'s jobserver gives, with the process's implicit
     /// token to start.
     pub fn new(client: Client) -> std::io::Result<Throttle> {
+        Throttle::build(client, true, None)
+    }
+
+    /// A budget of the shared jobserver: no implicit token (the run is not
+    /// under a job of any other client), so every worker runs on one of its
+    /// tokens, which `ledger` records.
+    fn recorded(client: Client, ledger: Arc<Ledger>, dir: PathBuf) -> std::io::Result<Throttle> {
+        let mut throttle = Throttle::build(client, false, Some(ledger))?;
+        throttle.shared = Some(dir);
+        Ok(throttle)
+    }
+
+    /// The directory of the shared jobserver this budget is a member of.
+    pub fn shared_at(&self) -> Option<&Path> {
+        self.shared.as_deref()
+    }
+
+    fn build(
+        client: Client,
+        implicit: bool,
+        ledger: Option<Arc<Ledger>>,
+    ) -> std::io::Result<Throttle> {
         let tokens = Arc::new(Tokens::default());
-        tokens.locked().free.push(Token::Implicit);
+        if implicit {
+            tokens.locked().free.push(Token::Implicit);
+        }
         let arrived = tokens.clone();
+        let recording = ledger.clone();
         let helper = client.into_helper_thread(move |acquired| {
-            let token = acquired.map_or(Token::Unbudgeted, |_acquired| Token::Given { _acquired });
+            let token = acquired.map_or(Token::Unbudgeted, |acquired| Token::Given {
+                _given: Given::new(acquired, recording.clone()),
+            });
             arrived.give(token);
         })?;
         Ok(Throttle {
             tokens,
             helper: Mutex::new(helper),
+            _ledger: ledger,
+            shared: None,
         })
     }
 

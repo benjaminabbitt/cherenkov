@@ -536,7 +536,17 @@ version = "0.1.0"
 dependencies = [
  "cherenkov-mutation",
  "cherenkov-run-ports",
+ "file-lock",
+ "file-system",
  "jobserver",
+ "os",
+ "rustix",
+ "serde",
+ "test-dir",
+ "tidemark",
+ "tidemark-files",
+ "tidemark-toml",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
