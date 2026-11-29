@@ -215,6 +215,14 @@ impl Selection {
         })
     }
 
+    /// The arguments of every cargo call: the configuration's
+    /// (`.cargo/mutants.toml`'s, which `cherenkov.toml`'s replace) and then
+    /// `--cargo-arg`'s, last, so that where cargo takes the last of a
+    /// repeated flag the command line wins.
+    pub fn cargo_args_with(&self, command_line: &[String]) -> Vec<String> {
+        [self.cargo_args.as_slice(), command_line].concat()
+    }
+
     fn filters_names(&self) -> bool {
         self.examine_re.is_some() || self.exclude_re.is_some()
     }
@@ -305,3 +313,7 @@ fn test_files(reader: &dyn SourceReader) -> std::io::Result<BTreeSet<PathBuf>> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "selection.test.rs"]
+mod tests;

@@ -373,7 +373,7 @@ fn run_command(args: RunArgs, catalog: &Arc<Catalog>) -> (Format, Result<(), Cli
     let format = chosen(format);
     let say = Say::stderr(format, Arc::clone(catalog));
     let result = Selection::load(&dir, &select, &exclude).and_then(|selection| {
-        let cargo_args = [cargo_args, selection.cargo_args.clone()].concat();
+        let cargo_args = selection.cargo_args_with(&cargo_args);
         run::run(
             &dir,
             &run::Tools {
