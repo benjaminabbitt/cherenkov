@@ -583,17 +583,27 @@ fn test_run_of_a_changed_test_runs_the_mutants_it_calls_with_that_test_alone() {
         .collect();
     // The changed test calls run, is_even and double; nothing calls triple
     // but core's own test, which did not change: its mutants are counted,
-    // not listed.
+    // not listed. `id_of`'s mutant is unviable, which rustc says whether or
+    // not a test calls it: it is listed with that verdict.
     assert_eq!(
         called,
-        ["double", "is_even", "run"].map(String::from).into()
+        ["double", "id_of", "is_even", "run"]
+            .map(String::from)
+            .into()
     );
+    let decisions = decided(&out.stdout);
+    let id_of: Vec<&Value> = decisions
+        .iter()
+        .filter(|d| d["function"] == "id_of")
+        .map(|d| &d["verdict"])
+        .collect();
+    assert_eq!(id_of, ["unviable"]);
     let finished = documents(&out.stdout)
         .into_iter()
         .find(|d| d["event"] == "run.finished")
         .unwrap();
-    // `triple`'s five mutants and `id_of`'s one.
-    assert_eq!(finished["counts"]["not-called"], 6);
+    // `triple`'s five mutants.
+    assert_eq!(finished["counts"]["not-called"], 5);
     let stderr = documents(&out.stdout)
         .iter()
         .filter(|d| d["event"] == "program.prepared")
