@@ -651,6 +651,33 @@ impl<E> RustcRejects<E> {
                 }),
             })
     }
+
+    /// The plans rustc accepts: the only ones a recording can be asked about.
+    fn accepted(&self, plans: &[MutantPlan]) -> Vec<MutantPlan> {
+        plans
+            .iter()
+            .filter(|p| !self.rejected.contains_key(&p.id))
+            .cloned()
+            .collect()
+    }
+
+    /// `found` for the accepted plans, as the answer for all `plans`, in
+    /// order. A mutant rustc rejects is unviable whether or not a test calls
+    /// its function, so it is [`Driven::Every`]: the run layer then asks for
+    /// its outcome, which is that.
+    fn spread(&self, plans: &[MutantPlan], found: Vec<Driven>) -> Vec<Driven> {
+        let mut found = found.into_iter();
+        plans
+            .iter()
+            .map(|p| {
+                if self.rejected.contains_key(&p.id) {
+                    Driven::Every
+                } else {
+                    found.next().unwrap_or(Driven::Every)
+                }
+            })
+            .collect()
+    }
 }
 
 impl<E: MutantExecutor> MutantExecutor for RustcRejects<E> {
@@ -668,10 +695,16 @@ impl<E: MutantExecutor> MutantExecutor for RustcRejects<E> {
         plans: &[MutantPlan],
         budget: Budget,
     ) -> Result<Option<Vec<Driven>>, ExecError> {
-        self.inner.driven(plans, budget)
+        let found = self.inner.driven(&self.accepted(plans), budget)?;
+        Ok(found.map(|found| self.spread(plans, found)))
     }
     fn recording(&mut self, plans: &[MutantPlan], budget: Budget) -> Result<Recording, ExecError> {
-        self.inner.recording(plans, budget)
+        let mut recording = self.inner.recording(&self.accepted(plans), budget)?;
+        recording.driven = recording
+            .driven
+            .take()
+            .map(|found| self.spread(plans, found));
+        Ok(recording)
     }
     fn select_tests(&mut self, tests: Option<&[String]>) {
         self.inner.select_tests(tests);

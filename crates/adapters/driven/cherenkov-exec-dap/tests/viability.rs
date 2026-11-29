@@ -771,3 +771,63 @@ fn test_a_check_leaves_no_copy_of_the_project_behind_whether_it_succeeds_or_fail
     .unwrap_err();
     assert!(!tree_of(&broken).exists(), "a copy was kept after an error");
 }
+
+/// An executor whose recording finds no test calling any function it is
+/// asked about, and which notes the plans it was asked about.
+struct Uncalled(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl MutantExecutor for Uncalled {
+    fn run(
+        &mut self,
+        _: &cherenkov_mutation::plan::MutantPlan,
+        _: Budget,
+    ) -> Result<Observed, ExecError> {
+        unreachable!("a mutant nothing calls is not run")
+    }
+    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        unreachable!("no baseline here")
+    }
+    fn driven(
+        &mut self,
+        plans: &[cherenkov_mutation::plan::MutantPlan],
+        _: Budget,
+    ) -> Result<Option<Vec<cherenkov_run_ports::executor::Driven>>, ExecError> {
+        self.0
+            .lock()
+            .unwrap()
+            .extend(plans.iter().map(|p| p.id.0.clone()));
+        Ok(Some(vec![
+            cherenkov_run_ports::executor::Driven::NotCalled;
+            plans.len()
+        ]))
+    }
+}
+
+#[test]
+fn test_a_mutant_rustc_rejects_is_asked_for_its_outcome_though_no_test_calls_it() {
+    use cherenkov_exec_dap::viability::RustcRejects;
+    use cherenkov_run_ports::executor::Driven;
+    let rejected = std::sync::Arc::new(HashMap::from([(
+        cherenkov_mutation::id::MutantId("bad".into()),
+        "error[E0277]: no Default".to_string(),
+    )]));
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut executor = RustcRejects::new(Uncalled(asked.clone()), rejected);
+    let budget = Budget::for_mutant(std::time::Duration::ZERO);
+    let plans = [plan_of("bad"), plan_of("fine")];
+    assert_eq!(
+        executor.driven(&plans, budget).unwrap(),
+        Some(vec![Driven::Every, Driven::NotCalled]),
+        "the rejected one is not called, but unviable first: the run layer asks for it"
+    );
+    let recording = executor.recording(&plans, budget).unwrap();
+    assert_eq!(
+        recording.driven,
+        Some(vec![Driven::Every, Driven::NotCalled])
+    );
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["fine", "fine"],
+        "the debugger is not asked about what rustc rejects"
+    );
+}
