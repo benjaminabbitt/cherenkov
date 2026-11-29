@@ -354,6 +354,7 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
                     cwd: Some(program.package_dir),
                     env,
                     source_root: Some(workspace_root.clone()),
+                    libtest: routed.libtest,
                 };
                 let executor = GdbExecutor::new(config, Isa::amd64())
                     .with_source_prefix(prefix.clone())
@@ -386,6 +387,9 @@ struct Routed {
     only_changed: Arc<BTreeSet<MutantId>>,
     changed: Vec<String>,
     test_args: Vec<String>,
+    /// The program lists tests (libtest's): decided here, once, from the
+    /// listing the routing takes.
+    libtest: bool,
 }
 
 /// `program`'s routing. When nothing but changed tests judge here, the
@@ -406,6 +410,7 @@ fn routed(
         rustup_toolchain(&program.package_dir).as_deref(),
     );
     let listed = list_tests(&program.binary, Some(&program.package_dir), &env).unwrap_or_default();
+    let libtest = !listed.is_empty();
     let changed = libtest_names(&listed, &scope.changed_in(package));
     let skips = &asked.tools.selection.skip_tests;
     let test_args = if records_changed_tests_only(&judged, &only_changed, &changed, asked.tests) {
@@ -418,6 +423,7 @@ fn routed(
         only_changed,
         changed,
         test_args,
+        libtest,
     }
 }
 

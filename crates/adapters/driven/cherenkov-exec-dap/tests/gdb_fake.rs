@@ -92,6 +92,11 @@ while True:
 /// A session over a fake GDB that plays `play` (a Python list literal of
 /// `(delay seconds, event name, body)`) when the program continues.
 fn session(name: &str, play: &str) -> (GdbSession, TestDir) {
+    session_of(name, play, true)
+}
+
+/// [`session`] over a program that is `libtest` (lists tests) or not.
+fn session_of(name: &str, play: &str, libtest: bool) -> (GdbSession, TestDir) {
     let dir = TestDir::new(&format!("cherenkov-gdb-fake-{name}"));
     let gdb = dir.join("gdb");
     std::fs::write(&gdb, FAKE_GDB.replace("__PLAY__", play)).unwrap();
@@ -103,6 +108,7 @@ fn session(name: &str, play: &str) -> (GdbSession, TestDir) {
         cwd: None,
         env: Vec::new(),
         source_root: None,
+        libtest,
     };
     (start(&config), dir)
 }
@@ -222,14 +228,15 @@ fn test_a_caught_exit_whose_summary_never_comes_is_an_error_naming_the_output() 
 #[test]
 fn test_a_caught_exit_of_a_program_without_libtest_output_is_an_exit() {
     let play = format!(r#"[{}, {SYSCALL_EXIT}]"#, output("hello\n"));
-    let (mut session, _dir) = session("syscall-plain", &play);
+    let (mut session, _dir) = session_of("syscall-plain", &play, false);
     session.set_last_output_wait(Duration::from_millis(300));
     let (end, _) = session.run_reaching(&[], Duration::from_secs(30)).unwrap();
     assert_eq!(end, RunEnd::Exited(101));
 }
 
-/// Output that merely resembles libtest's header is not libtest's: no
-/// summary is waited for, whichever half of the header is there.
+/// Whether a program is libtest is decided once, at its start, not by what
+/// its output looks like: output that resembles libtest's header is not a
+/// reason to wait for a summary from a program that is not libtest.
 #[test]
 fn test_a_caught_exit_whose_output_only_half_resembles_libtests_is_an_exit() {
     for (name, text) in [
@@ -237,11 +244,29 @@ fn test_a_caught_exit_whose_output_only_half_resembles_libtests_is_an_exit() {
         ("half-tests", "all tests\n"),
     ] {
         let play = format!(r#"[{}, {SYSCALL_EXIT}]"#, output(text));
-        let (mut session, _dir) = session(name, &play);
+        let (mut session, _dir) = session_of(name, &play, false);
         session.set_last_output_wait(Duration::from_millis(300));
         let (end, _) = session.run_reaching(&[], Duration::from_secs(30)).unwrap();
         assert_eq!(end, RunEnd::Exited(101), "{text:?}");
     }
+}
+
+/// Under load GDB forwards all of the program's output, libtest's header
+/// too, long after the stop at its exit: a program known to be libtest is
+/// still waited for, whatever the output so far shows.
+#[test]
+fn test_all_output_arriving_after_the_caught_exit_is_still_in_the_run_output() {
+    let play = format!(
+        r#"[{SYSCALL_EXIT}, (0.5, "output", {{"category": "stdout", "output": "running 2 tests\ntest a ... ok\ntest b ... FAILED\n\ntest result: FAILED. 1 passed; 1 failed\n"}})]"#,
+    );
+    let (mut session, _dir) = session("syscall-all-late", &play);
+    let (end, _) = session.run_reaching(&[], Duration::from_secs(30)).unwrap();
+    let seen = session.take_output();
+    assert_eq!(end, RunEnd::Exited(101));
+    assert!(
+        seen.contains("test result: FAILED"),
+        "the program was taken for another runner and its output lost: {seen:?}"
+    );
 }
 
 /// A libtest run whose summary is already in when the exit is caught ends
@@ -311,6 +336,7 @@ fn hung_config(name: &str, hangs: &Hangs) -> (GdbConfig, PathBuf, TestDir) {
         cwd: None,
         env: Vec::new(),
         source_root: None,
+        libtest: false,
     };
     (config, pids, dir)
 }
@@ -486,6 +512,7 @@ fn test_a_dropped_gdb_session_leaves_no_debugger_or_inferior_behind() {
         cwd: None,
         env: Vec::new(),
         source_root: None,
+        libtest: false,
     };
     let session = start(&config);
     let (gdb_pid, inferior) = pids_of(&pids);
@@ -531,6 +558,7 @@ fn test_a_program_that_exits_before_main_is_reported_as_such() {
         cwd: None,
         env: Vec::new(),
         source_root: None,
+        libtest: false,
     };
     let started = std::time::Instant::now();
     let why = GdbSession::start(&config)

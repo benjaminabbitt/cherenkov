@@ -26,6 +26,7 @@ fn a_config() -> GdbConfig {
         cwd: None,
         env: Vec::new(),
         source_root: None,
+        libtest: false,
     }
 }
 

@@ -66,6 +66,7 @@ fn config(binary: PathBuf) -> GdbConfig {
         cwd: None,
         env: Vec::new(),
         source_root: None,
+        libtest: true,
     }
 }
 
@@ -390,6 +391,7 @@ fn test_live_gdb_finds_code_in_a_binary_built_at_another_path() {
             cwd: None,
             env: Vec::new(),
             source_root: None,
+            libtest: true,
         },
         Isa::amd64(),
     );

@@ -75,6 +75,8 @@ fn check_rust_tiers(root: &Path, set: &str) -> Vec<(MutantPlan, Checked, Option<
     let executors = binaries
         .into_iter()
         .map(|test_binary| {
+            let libtest = cherenkov_exec_dap::libtest::list_tests(&test_binary, None, &[])
+                .is_some_and(|tests| !tests.is_empty());
             let config = GdbConfig {
                 gdb: PathBuf::from("gdb"),
                 test_binary,
@@ -82,6 +84,7 @@ fn check_rust_tiers(root: &Path, set: &str) -> Vec<(MutantPlan, Checked, Option<
                 cwd: None,
                 env: Vec::new(),
                 source_root: root.canonicalize().ok(),
+                libtest,
             };
             Box::new(
                 GdbExecutor::new(config, Isa::amd64())

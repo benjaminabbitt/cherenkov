@@ -44,6 +44,12 @@ pub struct GdbConfig {
     /// dependency may record a file of the same relative name). `None`
     /// accepts any file outside cargo's stores and the toolchain.
     pub source_root: Option<PathBuf>,
+    /// The program is libtest's: it lists its tests (`--list`), so it prints
+    /// a `test result:` summary that a run waits for after its exit is
+    /// caught. Decided once per program, from that listing, never from the
+    /// timing of its output; a program that lists none (a custom runner,
+    /// `harness = false`) has no summary to wait for.
+    pub libtest: bool,
 }
 
 const REQUEST: Duration = Duration::from_secs(60);
@@ -102,6 +108,8 @@ pub struct GdbSession {
     /// How long after the program's `exited` event GDB may still be
     /// forwarding its output.
     last_output_wait: Duration,
+    /// The program is libtest's ([`GdbConfig::libtest`]).
+    libtest: bool,
 }
 
 impl GdbSession {
@@ -158,6 +166,7 @@ impl GdbSession {
             disassembled: 0,
             functions: HashMap::new(),
             last_output_wait: LAST_OUTPUT,
+            libtest: config.libtest,
         };
         session.launch(config)?;
         // An exit is caught alive, so the session stays stopped and can start
@@ -385,29 +394,30 @@ impl GdbSession {
     }
 
     /// The program is stopped at its caught exit: its output is all written,
-    /// but GDB may still be forwarding it. libtest's summary is its last
-    /// line: a run that began libtest's output is waited for until the
-    /// summary, and without it the output is incomplete, an error. Another
-    /// runner has no summary to wait for: its output has settled once GDB
-    /// has gone quiet.
+    /// but GDB may still be forwarding it, on a thread of its own and
+    /// unordered with the stop. A libtest program (decided once, at its
+    /// start, from its listing: never from what its output looks like so
+    /// far) prints a `test result:` summary as its last line, which is waited
+    /// for however late its first line comes; without it the output is
+    /// incomplete, an error. Another runner has no summary to wait for: its
+    /// output has settled once GDB has gone quiet.
     fn settle_output(&mut self) -> Result<(), ExecError> {
         let summary = |events: &EventQueue| output_contains(events, |o| o.contains("test result:"));
-        if !summary(self.dap.queued()) {
+        if summary(self.dap.queued()) {
+            return Ok(());
+        }
+        if !self.libtest {
             self.dap.settle_until(Duration::from_millis(30), summary);
+            return Ok(());
         }
-        let libtest = output_contains(self.dap.queued(), |o| {
-            o.contains("running ") && (o.contains(" test\n") || o.contains(" tests\n"))
-        });
-        if libtest && !summary(self.dap.queued()) {
-            self.dap.settle_until(self.last_output_wait, summary);
-            if !summary(self.dap.queued()) {
-                return Err(ExecError::of(&Session::OutputIncomplete {
-                    what: "libtest summary".to_string(),
-                    waited: format!("{:?}", self.last_output_wait),
-                }));
-            }
+        self.dap.settle_until(self.last_output_wait, summary);
+        if summary(self.dap.queued()) {
+            return Ok(());
         }
-        Ok(())
+        Err(ExecError::of(&Session::OutputIncomplete {
+            what: "libtest summary".to_string(),
+            waited: format!("{:?}", self.last_output_wait),
+        }))
     }
 
     fn launch(&mut self, config: &GdbConfig) -> Result<(), ExecError> {
