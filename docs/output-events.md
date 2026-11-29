@@ -61,8 +61,24 @@ carried on by another process says the skips of that process.
 
 ### `mutant.planned`
 One per mutant, in plan order, right after `run.started`: the mutant's
-fields as `mutant.decided` has them, without a verdict. A dry run
-(`cherenkov plan`) is `run.started` and these alone.
+fields as `mutant.decided` has them, without a verdict, and its `origin`
+(below). A dry run (`cherenkov plan`) is `run.started` and these alone.
+
+`origin` (on `mutant.planned`, `mutant.decided` and each verdict-file line)
+says why the mutant is in the run, one of:
+- `diff-line`: its span touches a line the `--in-diff` diff adds;
+- `changed-test`: the changed-test expansion of an `--in-diff` run planned
+  it, and the changed tests alone judge it (`docs/test-scope.md`);
+- `selection`: the run has no `--in-diff`; its `-f`/`-e`/`-F` selection (or
+  the whole project) put it there.
+
+A mutant that is both on a diff line and reachable by a changed test is
+`diff-line`: the package's tests judge it. A plan lists the same origins as
+the run would give. The run layer does not record it (a mutant's stream is
+shared by every run that plans it): the program that prints the run says it,
+so a run carried on by another process says the origins of that process's
+command line (as it does `skipped_tests`). Text says `(diff-line)` or
+`(changed-test)` after a mutant's line, and nothing for `selection`.
 
 ### `program.prepared`
 A test program ready to run mutants: `program` (binary path), `baseline_ms`,
@@ -94,6 +110,7 @@ One per mutant, in completion order. Self-contained:
   `not-called` (no selected test calls its function: decided without a
   run), `not-reached` (its function is called but no test reaches the
   site), `error`; `tier` (`p` or `b`) when it ran;
+- `origin` (see `mutant.planned`);
 - `took_ms`;
 - `tests_run`: the tests the mutant ran with, as the test programs named
   them; and `every_test`, true when at least one program ran every test
@@ -135,7 +152,23 @@ One per mutant, in completion order. Self-contained:
 ### `run.finished`
 `counts` by verdict, `deficiencies` (the `unsupported` mutants' count for
 each `reason_code`), `took_ms`, `exit` (the process's exit code), `status`
-(`"complete"`, or `"failed"` when the mutants could not run).
+(`"complete"`, or `"failed"` when the mutants could not run), and the
+viability check: `viability`, one of `ran`, `skipped` (the check could not be
+done, so mutants rustc would have rejected were run; `viability_reason` is
+the code of what stopped it, the `args.cause.code` of the
+`cherenkov-cli-notice-viability-skipped` notice, e.g.
+`cherenkov-exec-dap-toolchain-baseline-unchecked`), `not-applicable` (the run
+has no Rust part, or no function-body mutant to check), or `disabled`
+(`--no-viability-check`). `viability_reason` is `null` unless `skipped`. A
+gate that must not trust a run whose check was skipped reads it here; the
+notice stays on stderr. Text ends its summary with `; viability check
+skipped: <code>` or `; viability check disabled`.
+
+### The verdict file
+`--verdicts FILE` writes one line for each mutant of a finished run, sorted
+by id: `id`, `verdict`, `file`, `line`, `column`, `function`, `operator`,
+`original`, `mutated`, `killed_by` (sorted), and `origin`. It holds nothing
+that varies between identical runs.
 
 ## The deficiency log
 Every mutant Cherenkov could not run is a `mutant.decided` with verdict

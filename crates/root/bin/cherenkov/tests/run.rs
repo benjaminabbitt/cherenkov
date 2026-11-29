@@ -1037,3 +1037,137 @@ fn test_run_checks_viability_with_cargo_target_dir_set_and_says_each_notice_on_o
         "{stderr}"
     );
 }
+
+/// `decided`'s origin of each mutant, by function.
+fn origins_by_function(stdout: &[u8]) -> std::collections::BTreeMap<String, String> {
+    decided(stdout)
+        .iter()
+        .map(|d| {
+            (
+                d["function"].as_str().unwrap().to_string(),
+                d["origin"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// The `run.finished` document of a run.
+fn finished_of(stdout: &[u8]) -> Value {
+    documents(stdout)
+        .into_iter()
+        .find(|d| d["event"] == "run.finished")
+        .unwrap()
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_of_a_diff_and_a_changed_test_gives_each_mutant_the_origin_that_put_it_in_the_run() {
+    // `double`'s line is changed, and so is the test that calls `run`,
+    // `is_even` and `double`.
+    let diff = unique_diff("origins");
+    std::fs::write(
+        &diff,
+        format!(
+            "{}{}",
+            std::fs::read_to_string(core_diff()).unwrap(),
+            std::fs::read_to_string(app_test_diff()).unwrap()
+        ),
+    )
+    .unwrap();
+    let verdicts = test_dir::TestFile::new("cherenkov-origins", "verdicts.jsonl");
+    let out = run_workspace(&[
+        "--format",
+        "json",
+        "--in-diff",
+        diff.to_str().unwrap(),
+        "--verdicts",
+        verdicts.to_str().unwrap(),
+    ]);
+    let origins = origins_by_function(&out.stdout);
+    assert_eq!(origins["double"], "diff-line");
+    assert_eq!(origins["run"], "changed-test");
+    assert_eq!(origins["is_even"], "changed-test");
+    let rows: Vec<Value> = std::fs::read_to_string(&verdicts)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(!rows.is_empty());
+    for row in &rows {
+        let function = row["function"].as_str().unwrap();
+        assert_eq!(row["origin"], origins[function], "{row}");
+    }
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_of_a_selection_marks_each_mutant_selection_and_the_check_ran() {
+    let dir = uncalled_unviable_crate("origin-selection");
+    let out = run(&dir.join("fx"), &["--format", "json"]);
+    assert!(out.status.success());
+    let origins = origins_by_function(&out.stdout);
+    assert!(!origins.is_empty());
+    assert!(origins.values().all(|o| o == "selection"), "{origins:?}");
+    let finished = finished_of(&out.stdout);
+    assert_eq!(finished["viability"], "ran", "{finished}");
+    assert_eq!(finished["viability_reason"], Value::Null);
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_without_the_viability_check_says_it_is_disabled() {
+    let dir = uncalled_unviable_crate("viability-disabled");
+    let out = run(
+        &dir.join("fx"),
+        &["--format", "json", "--no-viability-check"],
+    );
+    assert!(out.status.success());
+    assert_eq!(finished_of(&out.stdout)["viability"], "disabled");
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_whose_viability_check_cannot_copy_its_workspace_says_skipped_with_the_cause_s_code() {
+    // A path dependency outside the workspace: the check builds a scratch
+    // copy of the workspace, which does not hold it.
+    let dir = test_dir::TestDir::new("cherenkov-viability-skipped");
+    let write = |path: &str, text: &str| {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    };
+    write(
+        "ext/Cargo.toml",
+        "[package]\nname = \"ext\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    write("ext/src/lib.rs", "pub fn one() -> u32 { 1 }\n");
+    write(
+        "ws/Cargo.toml",
+        "[workspace]\nmembers = [\"fx\"]\nresolver = \"2\"\n",
+    );
+    write(
+        "ws/fx/Cargo.toml",
+        "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\next = { path = \"../../ext\" }\n",
+    );
+    write(
+        "ws/fx/src/lib.rs",
+        "pub fn add(a: u32, b: u32) -> u32 { a + b + ext::one() - 1 }\n\
+         #[cfg(test)]\nmod tests {\n    #[test]\n    fn test_add() {\n        assert_eq!(super::add(1, 2), 3);\n    }\n}\n",
+    );
+    let out = run(&dir.join("ws/fx"), &["--format", "json"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("viability-skipped"), "{stderr}");
+    let finished = finished_of(&out.stdout);
+    assert_eq!(finished["viability"], "skipped", "{finished}");
+    let reason = finished["viability_reason"].as_str().unwrap();
+    assert!(reason.starts_with("cherenkov-exec-dap-"), "{reason}");
+    assert!(
+        stderr.contains(reason),
+        "the notice's cause carries the same code: {stderr}"
+    );
+}

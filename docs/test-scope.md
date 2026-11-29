@@ -101,8 +101,12 @@ What readers see of an `--in-diff` run:
   holds how many there were. A not-called mutant on the diff's own `+` lines
   is changed code no test reaches (cargo-mutants' MISSED): it is listed, and
   has its verdict-file line. A run without `--in-diff` lists every one as
-  before. `plan` and its
-  `mutant.planned` lines are unchanged.
+  before. `plan --in-diff` lists the same mutants a run plans.
+- Each mutant says why it is in the run, `origin`: `diff-line` (on a line the
+  diff adds) or `changed-test` (planned by the expansion, judged by the
+  changed tests alone); without `--in-diff` it is `selection`. It is on
+  `mutant.planned`, `mutant.decided` and the verdict file's lines
+  (`docs/output-events.md`).
 - `survived` remains the verdict of a mutant only the changed tests judge,
   and means that the changed tests do not catch it, not that the package's
   tests do not. The text summary says so: "changed-test mutants are judged
