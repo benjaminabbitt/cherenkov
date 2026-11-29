@@ -1,3 +1,5 @@
+mod fake_tool;
+
 use coded_diagnostic::Diagnostic;
 use std::path::PathBuf;
 
@@ -235,17 +237,10 @@ fn test_cargo_is_told_to_build_only_the_named_packages_tests() {
 /// output (or fails, when `ok` is false) and logs its arguments.
 struct FakeCargo {
     dir: PathBuf,
-    /// One fake at a time: a script being written must not be inherited
-    /// open by another test's child process ("text file busy").
-    _serial: std::sync::MutexGuard<'static, ()>,
 }
-
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl FakeCargo {
     fn new(tag: &str, ok: bool) -> FakeCargo {
-        use std::os::unix::fs::PermissionsExt;
-        let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("cherenkov-fake-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let metadata = r#"{"workspace_root":"/w","packages":[{"name":"a","manifest_path":"/w/a/Cargo.toml","dependencies":[]}]}"#;
@@ -256,12 +251,8 @@ impl FakeCargo {
             log = dir.join("log").display()
         );
         let path = dir.join("cargo");
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        FakeCargo {
-            dir,
-            _serial: serial,
-        }
+        fake_tool::install(&path, &script);
+        FakeCargo { dir }
     }
 
     fn path(&self) -> PathBuf {

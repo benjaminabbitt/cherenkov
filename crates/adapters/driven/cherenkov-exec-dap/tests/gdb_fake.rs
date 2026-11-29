@@ -7,9 +7,10 @@
 //! These are product-race tests: the race is in `GdbSession`, not in the
 //! test.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+mod fake_tool;
 
 use cherenkov_exec_dap::gdb::{GdbConfig, GdbSession};
 use cherenkov_exec_dap::native::{NativeSession, RunEnd};
@@ -107,8 +108,7 @@ fn session_of(name: &str, play: &str, libtest: bool) -> (GdbSession, TestDir) {
         "__LAUNCH_LOG__",
         &dir.join("launch.json").display().to_string(),
     );
-    std::fs::write(&gdb, script).unwrap();
-    std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_tool::install(&gdb, &script);
     let config = GdbConfig {
         gdb,
         test_binary: Path::new("/nonexistent/tests").to_path_buf(),
@@ -130,8 +130,7 @@ fn launched_env(name: &str, env: &[(&str, &str)]) -> serde_json::Value {
     let script = FAKE_GDB
         .replace("__PLAY__", "[]")
         .replace("__LAUNCH_LOG__", &log.display().to_string());
-    std::fs::write(&gdb, script).unwrap();
-    std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_tool::install(&gdb, &script);
     let config = GdbConfig {
         gdb,
         test_binary: Path::new("/nonexistent/tests").to_path_buf(),
@@ -390,8 +389,7 @@ fn hung_gdb(hangs: &Hangs, pids: &Path) -> String {
 fn hung_config(name: &str, hangs: &Hangs) -> (GdbConfig, PathBuf, TestDir) {
     let dir = TestDir::new(&format!("cherenkov-gdb-cancel-{name}"));
     let (gdb, pids) = (dir.join("gdb"), dir.join("pids"));
-    std::fs::write(&gdb, hung_gdb(hangs, &pids)).unwrap();
-    std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_tool::install(&gdb, &hung_gdb(hangs, &pids));
     let config = GdbConfig {
         gdb,
         test_binary: Path::new("/nonexistent/tests").to_path_buf(),
@@ -566,8 +564,7 @@ fn gdb_with_a_debuggee(pids: &Path) -> String {
 fn test_a_dropped_gdb_session_leaves_no_debugger_or_inferior_behind() {
     let dir = TestDir::new("cherenkov-gdb-drop-reaps");
     let (gdb, pids) = (dir.join("gdb"), dir.join("pids"));
-    std::fs::write(&gdb, gdb_with_a_debuggee(&pids)).unwrap();
-    std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_tool::install(&gdb, &gdb_with_a_debuggee(&pids));
     let config = GdbConfig {
         gdb,
         test_binary: Path::new("/nonexistent/tests").to_path_buf(),
@@ -612,8 +609,7 @@ fn test_a_program_that_exits_before_main_is_reported_as_such() {
         r#"event("stopped", {"reason": "breakpoint", "threadId": 1})"#,
         r#"event("exited", {"exitCode": 127})"#,
     );
-    std::fs::write(&gdb, script).unwrap();
-    std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_tool::install(&gdb, &script);
     let config = GdbConfig {
         gdb,
         test_binary: Path::new("/nonexistent/tests").to_path_buf(),
