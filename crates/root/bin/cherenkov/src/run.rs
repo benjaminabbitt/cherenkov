@@ -390,10 +390,12 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
                     )
                     .with_default_facts(facts.clone())
                     .with_toolchain(support_toolchain);
-                let executor = RustcRejects::new(executor, rejected.clone());
                 let judging = OnlyJudged::new(executor, routed.judged.clone())
                     .with_changed(routed.only_changed.clone(), routed.changed.clone());
-                Box::new(NotRun::new(judging, reasons.clone())) as Box<dyn MutantExecutor + Send>
+                // Outside the routing: rustc's rejection is unviable in every
+                // program, also in one that is not asked to judge the mutant.
+                let checked = RustcRejects::new(judging, rejected.clone());
+                Box::new(NotRun::new(checked, reasons.clone())) as Box<dyn MutantExecutor + Send>
             })
             .collect()
     };
