@@ -32,9 +32,19 @@ fn test_list_returns_sources_relative_to_root_excluding_tests() {
 
 #[test]
 fn test_list_from_parent_dir_is_sorted_and_filters_by_language() {
-    assert_eq!(list("", "go"), [PathBuf::from("go/calc.go")]);
+    // `mixed` is the go and rust fixtures in one directory.
+    assert_eq!(
+        list("", "go"),
+        [PathBuf::from("go/calc.go"), PathBuf::from("mixed/calc.go")]
+    );
     assert_eq!(list("", "python"), [PathBuf::from("python/calc.py")]);
-    assert_eq!(list("", "rust"), [PathBuf::from("rust/src/lib.rs")]);
+    assert_eq!(
+        list("", "rust"),
+        [
+            PathBuf::from("mixed/src/lib.rs"),
+            PathBuf::from("rust/src/lib.rs")
+        ]
+    );
 }
 
 #[test]
@@ -74,4 +84,48 @@ fn test_new_rejects_invalid_exclude_glob() {
     ps[0].files.exclude.push("a[".into());
     let err = FsSourceReader::new(fixtures(), &ps).err().unwrap();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+}
+
+/// A project tree under the system's temp directory, removed when dropped.
+struct Tree(PathBuf);
+
+impl Tree {
+    fn with(files: &[&str]) -> Tree {
+        let root = std::env::temp_dir().join(format!("cherenkov-fs-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for file in files {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x\n").unwrap();
+        }
+        Tree(root)
+    }
+}
+
+impl Drop for Tree {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn test_list_leaves_out_cargo_build_output_in_every_language() {
+    let tree = Tree::with(&[
+        "calc.go",
+        "target/cherenkov-viability/tree/internal/ci.go",
+        "crates/lib/target/debug/build/gen.go",
+        "tool.py",
+        "target/scratch/tool.py",
+        "src/lib.rs",
+        "target/debug/build/gen.rs",
+    ]);
+    let list = |lang: &str| {
+        FsSourceReader::new(&tree.0, &profiles())
+            .unwrap()
+            .list(&LanguageId::new(lang))
+            .unwrap()
+    };
+    assert_eq!(list("go"), [PathBuf::from("calc.go")]);
+    assert_eq!(list("python"), [PathBuf::from("tool.py")]);
+    assert_eq!(list("rust"), [PathBuf::from("src/lib.rs")]);
 }
