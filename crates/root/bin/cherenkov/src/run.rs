@@ -15,8 +15,8 @@ use cherenkov_exec_dap::isa::Isa;
 use cherenkov_exec_dap::libtest::list_tests;
 use cherenkov_exec_dap::progress::Compiling;
 use cherenkov_exec_dap::reason::Reason;
-use cherenkov_exec_dap::routing::OnlyJudged;
 use cherenkov_exec_dap::routing::{NoExecutor, NotRun};
+use cherenkov_exec_dap::routing::{OnlyJudged, reached_by_changed};
 use cherenkov_exec_dap::toolchain::{
     CargoBuild, Package, TestProgram, build_go_test_binary, build_rust_test_programs_of,
     cargo_test_env, cargo_workspace, cargo_workspace_prefix, go_test_args, package_args,
@@ -25,6 +25,7 @@ use cherenkov_exec_dap::toolchain::{
 use cherenkov_exec_dap::viability::{self, RustcRejects};
 use cherenkov_jobserver::{Throttle, Throttled};
 use cherenkov_mutation::diff::AddedLines;
+use cherenkov_mutation::execution::{Budget, Observed, RawOutcome};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_mutation::types::DefaultFacts;
@@ -33,7 +34,7 @@ use cherenkov_run_application::layer::{Settings, Workers};
 use cherenkov_run_application::verdicts::VerdictFile;
 use cherenkov_run_application::workers::SESSIONS_PER_WORKER;
 use cherenkov_run_domain::OperatorSet as LanguageSet;
-use cherenkov_run_ports::executor::{ExecError, MutantExecutor};
+use cherenkov_run_ports::executor::{ExecError, MutantExecutor, Recording};
 use cherenkov_run_wire::output::Viability;
 use cherenkov_syntax::TreeSitterSyntax;
 
@@ -43,7 +44,7 @@ use crate::languages::{LanguagePlan, plan_by_language};
 use crate::parts::{Part, Standing, combined, viability_of};
 use crate::phases::Phases;
 use crate::selection::Selection;
-use crate::test_scope::{Scope, TestPackages, records_changed_tests_only};
+use crate::test_scope::{Reached, Scope, TestPackages, records_changed_tests_only};
 use crate::unrun;
 use cherenkov_cli::error::CliError;
 use cherenkov_cli::notice::{Notice, Say, tenths};
@@ -106,26 +107,30 @@ pub fn in_diff(
         .collect())
 }
 
-/// What `plan --in-diff` lists: the plans, and the ids of those on the
-/// diff's own lines (`own`; the rest are the changed tests' expansion).
+/// What `plan --in-diff` lists: the mutants on the diff's own lines, and how
+/// many candidates of the changed tests' expansion it leaves out.
 pub struct DiffPlans {
     pub plans: Vec<MutantPlan>,
     pub own: BTreeSet<String>,
+    /// The mutants of every function in the packages whose tests the diff
+    /// changes: which of those functions a changed test reaches is for a
+    /// run's recording to say, which a plan cannot take.
+    pub candidates: u64,
 }
 
 impl DiffPlans {
-    /// `narrowed`, the diff's own mutants, and `plans` (which holds them).
-    fn of(narrowed: &[MutantPlan], plans: Vec<MutantPlan>) -> DiffPlans {
+    fn of(narrowed: Vec<MutantPlan>, candidates: u64) -> DiffPlans {
         DiffPlans {
-            plans,
             own: narrowed.iter().map(|p| p.id.0.clone()).collect(),
+            plans: narrowed,
+            candidates,
         }
     }
 }
 
-/// What `plan --in-diff` lists: [`in_diff`]'s plans, and, as a run does,
-/// every function of the packages whose tests the diff changes (their
-/// mutants are judged by the changed tests). Only a diff that changes a
+/// What `plan --in-diff` lists: [`in_diff`]'s plans, and the count of the
+/// candidates a run would record the changed tests against (every function
+/// of the packages whose tests the diff changes). Only a diff that changes a
 /// Rust test needs the workspace's packages, so only then is cargo asked.
 pub fn planned_in_diff(
     plans: Vec<MutantPlan>,
@@ -137,17 +142,17 @@ pub fn planned_in_diff(
     let changed = tests_changed_by(&text, root);
     let narrowed = in_diff(plans.clone(), file, root)?;
     if changed.is_empty() {
-        return Ok(DiffPlans::of(&narrowed, narrowed.clone()));
+        return Ok(DiffPlans::of(narrowed, 0));
     }
     let cargo = find_tool(None, "cargo")?;
     let Ok(packages) = workspace_packages(&cargo, root) else {
-        return Ok(DiffPlans::of(&narrowed, narrowed.clone()));
+        return Ok(DiffPlans::of(narrowed, 0));
     };
     let canonical = root.canonicalize().map_err(|e| unreadable(root, &e))?;
     let scope = Scope::of(tests, &narrowed, &packages, &canonical)
         .with_changed_tests(&changed, &plans, &packages, &canonical);
-    let listed = scope.plans_to_run(narrowed.clone(), &plans);
-    Ok(DiffPlans::of(&narrowed, listed))
+    let candidates = scope.plans_to_run(Vec::new(), &plans).len() as u64;
+    Ok(DiffPlans::of(narrowed, candidates))
 }
 
 /// `root`'s path from its git repository's root (empty at the root, or
@@ -492,17 +497,17 @@ fn rust_part(
         &packages,
         &canonical,
     );
-    // Changed tests: the mutants of what they can reach, judged by them.
+    // Changed tests: the mutants of what they reach, judged by them.
     let changed_tests = diff_tests(asked)?;
-    let scope = scope.with_changed_tests(&changed_tests, &every, &packages, &canonical);
+    let (scope, programs) = expanded(
+        asked,
+        &cargo,
+        (&packages, &canonical),
+        scope,
+        (&changed_tests, &every),
+    )?;
     let own = [changed_code.clone(), unrun_plans.clone()].concat();
     let plans = scope.plans_to_run(changed_code, &every);
-    let mut programs = timed(asked.say, "build", || {
-        build_programs(&cargo, root, tools, &scope, &mut |c| {
-            say_compiling(asked.say, c)
-        })
-    })?;
-    programs.sort();
     let prefix = cargo_workspace_prefix(&cargo, root).map_err(toolchain)?;
     let facts = timed(asked.say, "source facts", || {
         default_facts(&cargo, root, &tools.cargo_build(), &mut |c| {
@@ -570,6 +575,136 @@ fn rust_part(
         viability,
         _scratch: None,
     })
+}
+
+/// The scope of a run whose diff changes `tests`, and the test programs
+/// it builds. The expansion's candidates (every mutant of the functions in
+/// the changed tests' packages and the workspace packages they depend on)
+/// are planned only for the functions a changed test reaches, which a
+/// recording of the changed tests alone says: the program is built for the
+/// candidates, the recording is taken, and the scope is made again over
+/// what it saw. The same recording of the same tests is taken again on a
+/// resume, so it plans what the run it carries on planned.
+fn expanded(
+    asked: &Asked,
+    cargo: &Path,
+    (packages, root): (&[Package], &Path),
+    base: Scope,
+    (tests, every): (&[ChangedTest], &[MutantPlan]),
+) -> Result<(Scope, Vec<TestProgram>), CliError> {
+    let wide = base
+        .clone()
+        .with_changed_tests(tests, every, packages, root);
+    let mut programs = timed(asked.say, "build", || {
+        build_programs(cargo, asked.root, asked.tools, &wide, &mut |c| {
+            say_compiling(asked.say, c)
+        })
+    })?;
+    programs.sort();
+    if tests.is_empty() {
+        return Ok((wide, programs));
+    }
+    let reached = timed(asked.say, "changed tests", || {
+        reached_by_recording(asked, cargo, packages, &wide, &programs, every)
+    })?;
+    let scope = base.with_changed_tests_reaching(tests, every, packages, root, &reached);
+    if let Some(built) = scope.build() {
+        programs.retain(|p| built.iter().any(|b| b == package_of_program(packages, p)));
+    }
+    Ok((scope, programs))
+}
+
+/// The name of `program`'s package.
+fn package_of_program<'a>(packages: &'a [Package], program: &TestProgram) -> &'a str {
+    package_of(packages, &program.package_dir).unwrap_or_default()
+}
+
+/// The first, unmutated run of the changed tests is given this long.
+const CHANGED_FIRST_RUN: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// For each package of `programs` with changed tests, the candidate mutants
+/// (`wide`'s, of `every`) those tests reach, as one recording of the
+/// changed tests alone saw them.
+fn reached_by_recording(
+    asked: &Asked,
+    cargo: &Path,
+    packages: &[Package],
+    wide: &Scope,
+    programs: &[TestProgram],
+    every: &[MutantPlan],
+) -> Result<Reached, CliError> {
+    let gdb = find_tool(asked.tools.gdb.as_deref(), "gdb")?;
+    let (workspace_root, _) = cargo_workspace(cargo, asked.root).map_err(toolchain)?;
+    let prefix = cargo_workspace_prefix(cargo, asked.root).map_err(toolchain)?;
+    let mut reached = Reached::new();
+    for program in programs {
+        let package = package_of_program(packages, program);
+        let only = wide.only_changed(package);
+        if only.is_empty() {
+            continue;
+        }
+        let candidates: Vec<MutantPlan> = every
+            .iter()
+            .filter(|p| only.contains(&p.id))
+            .cloned()
+            .collect();
+        let env = cargo_test_env(
+            program,
+            cargo,
+            rustup_toolchain(&program.package_dir).as_deref(),
+        );
+        let listed =
+            list_tests(&program.binary, Some(&program.package_dir), &env).unwrap_or_default();
+        let changed = libtest_names(&listed, &wide.changed_in(package));
+        let config = GdbConfig {
+            gdb: gdb.clone(),
+            test_binary: program.binary.clone(),
+            test_args: rust_test_args(&changed, &asked.tools.selection.skip_tests),
+            cwd: Some(program.package_dir.clone()),
+            env,
+            source_root: Some(workspace_root.clone()),
+            libtest: !listed.is_empty(),
+        };
+        let executor = GdbExecutor::new(config, Isa::amd64())
+            .with_source_prefix(prefix.clone())
+            .with_toolchain(rustup_toolchain(&program.package_dir));
+        let found = recorded_reach(executor, &candidates, &changed);
+        reached.insert(package.to_string(), found);
+    }
+    Ok(reached)
+}
+
+/// The `candidates` that the `changed` tests reach, by recording `program`
+/// running them. A program that cannot be recorded (its tests do not pass
+/// alone, or it names no tests, or the recording fails) says nothing, and
+/// every candidate stays: the run judges the program and reports what is
+/// wrong with it.
+fn recorded_reach(
+    mut program: impl MutantExecutor,
+    candidates: &[MutantPlan],
+    changed: &[String],
+) -> BTreeSet<MutantId> {
+    let all = || candidates.iter().map(|p| p.id.clone()).collect();
+    if changed.is_empty() {
+        return all();
+    }
+    let first = Budget::from_baseline(CHANGED_FIRST_RUN);
+    let Ok(Observed {
+        outcome: RawOutcome::Exited { code: 0, wall, .. },
+        ..
+    }) = program.baseline(first)
+    else {
+        return all();
+    };
+    let found = program.recording(candidates, Budget::from_baseline(wall));
+    program.close_session();
+    match found {
+        Ok(Recording {
+            driven: Some(driven),
+            ..
+        }) => reached_by_changed(candidates, &driven, changed),
+        _ => all(),
+    }
 }
 
 /// What one test program is given: the mutants it judges, those among them

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cherenkov_exec_dap::routing::OnlyJudged;
+use cherenkov_exec_dap::routing::{OnlyJudged, reached_by_changed};
 use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, TestReport, TestResult, Tier};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
@@ -192,6 +192,33 @@ fn test_a_mutant_only_the_changed_tests_judge_runs_the_changed_tests_that_call_i
             Driven::Tests(vec!["a".into()]),
         ],
         "the mutant of changed application code keeps every test that calls it"
+    );
+}
+
+#[test]
+fn test_the_changed_tests_reach_a_mutant_when_one_of_them_calls_it_or_the_recording_cannot_tell() {
+    let mut awaiting = plan_of("awaits");
+    awaiting.original = "fetch().await".to_string();
+    let plans = [
+        plan_of("called"),
+        plan_of("other-test"),
+        plan_of("uncalled"),
+        plan_of("hot"),
+        awaiting,
+    ];
+    let driven = [
+        Driven::Tests(vec!["a".into(), "changed".into()]),
+        Driven::Tests(vec!["a".into()]),
+        Driven::NotCalled,
+        Driven::Every,
+        Driven::NotCalled,
+    ];
+    let reached = reached_by_changed(&plans, &driven, &["changed".to_string()]);
+    let ids: Vec<&str> = reached.iter().map(|i| i.0.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["awaits", "called", "hot"],
+        "a mutant of code that awaits may be called off a test's stack"
     );
 }
 

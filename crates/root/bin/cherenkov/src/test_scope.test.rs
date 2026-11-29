@@ -370,6 +370,62 @@ fn test_a_changed_test_judges_alone_a_mutant_of_changed_code_in_a_package_it_rea
 }
 
 #[test]
+fn test_a_changed_test_judges_only_the_mutants_it_reaches_of_the_packages_its_package_reaches() {
+    let app_plans = [plan_in("m1", "app/src/lib.rs")];
+    let all = [
+        plan_in("m1", "app/src/lib.rs"),
+        plan_in("m2", "core/src/lib.rs"),
+        plan_in("m3", "core/src/lib.rs"),
+        plan_in("m4", "util/src/lib.rs"),
+    ];
+    let reached = Reached::from([("util".to_string(), set(&["m2"]))]);
+    let scope = Scope::of(
+        &TestPackages::Mutated,
+        &app_plans,
+        &packages(),
+        Path::new("/w"),
+    )
+    .with_changed_tests_reaching(
+        &[changed("util/src/lib.rs", "tests::t")],
+        &all,
+        &packages(),
+        Path::new("/w"),
+        &reached,
+    );
+    assert_eq!(ids(&scope, "util"), ["m2"], "m3 and m4 are not reached");
+    assert_eq!(scope.only_changed("util"), set(&["m2"]).into());
+    assert_eq!(
+        scope
+            .plans_to_run(Vec::new(), &all)
+            .into_iter()
+            .map(|p| p.id.0)
+            .collect::<Vec<_>>(),
+        ["m2"]
+    );
+    assert_eq!(
+        scope.mutated(),
+        named(&["app", "core"]),
+        "only the packages of what is planned are compiled for viability"
+    );
+}
+
+#[test]
+fn test_a_package_whose_changed_tests_reach_nothing_has_no_program_built() {
+    let all = [plan_in("m1", "core/src/lib.rs")];
+    let scope = Scope::of(&TestPackages::Mutated, &[], &packages(), Path::new("/w"))
+        .with_changed_tests_reaching(
+            &[changed("util/src/lib.rs", "tests::t")],
+            &all,
+            &packages(),
+            Path::new("/w"),
+            &Reached::new(),
+        );
+    assert_eq!(scope.build(), Some(Vec::new()));
+    assert!(scope.judged_for_changed_tests().is_empty());
+    assert!(scope.mutated().is_empty());
+}
+
+#[test]
 fn test_without_changed_tests_nothing_is_judged_for_them() {
     let plans = [plan_in("m1", "core/src/lib.rs")];
     let scope = Scope::of(&TestPackages::Mutated, &plans, &packages(), Path::new("/w"));

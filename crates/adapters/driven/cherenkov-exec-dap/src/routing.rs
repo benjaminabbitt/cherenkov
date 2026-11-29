@@ -77,20 +77,44 @@ impl<E> OnlyJudged<E> {
 
     /// `driven`, as far as the changed tests are concerned.
     fn of_changed(&self, driven: Driven) -> Driven {
-        let tests = match driven {
-            Driven::NotCalled => return Driven::NotCalled,
-            Driven::Every => self.changed.clone(),
-            Driven::Tests(tests) => tests
-                .into_iter()
-                .filter(|t| self.changed.contains(t))
-                .collect(),
-        };
-        if tests.is_empty() {
-            Driven::NotCalled
-        } else {
-            Driven::Tests(tests)
-        }
+        of_changed(driven, &self.changed)
     }
+}
+
+/// `driven`, as far as the `changed` tests are concerned: the changed tests
+/// among those that call the function, none when they do not.
+fn of_changed(driven: Driven, changed: &[String]) -> Driven {
+    let tests = match driven {
+        Driven::NotCalled => return Driven::NotCalled,
+        Driven::Every => changed.to_vec(),
+        Driven::Tests(tests) => tests.into_iter().filter(|t| changed.contains(t)).collect(),
+    };
+    if tests.is_empty() {
+        Driven::NotCalled
+    } else {
+        Driven::Tests(tests)
+    }
+}
+
+/// The mutants of `plans` that the `changed` tests reach, given what a
+/// recording of those tests saw of each (`driven`, in order): those a
+/// changed test calls, and those the recording cannot tell (called by every
+/// test, or code that awaits, which may be polled off a test's stack). The
+/// rest are not the changed tests' to judge.
+pub fn reached_by_changed(
+    plans: &[MutantPlan],
+    driven: &[Driven],
+    changed: &[String],
+) -> BTreeSet<MutantId> {
+    plans
+        .iter()
+        .zip(driven)
+        .filter(|(plan, driven)| {
+            plan.original.contains(".await")
+                || of_changed((*driven).clone(), changed) != Driven::NotCalled
+        })
+        .map(|(plan, _)| plan.id.clone())
+        .collect()
 }
 
 impl<E: MutantExecutor> MutantExecutor for OnlyJudged<E> {

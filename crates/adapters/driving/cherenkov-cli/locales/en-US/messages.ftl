@@ -54,5 +54,6 @@ cherenkov-cli-notice-workers-sized = { $jobs } workers ({ $cpus } cores; { $avai
 cherenkov-cli-notice-jobserver = workers share a make jobserver: each runs on a token of it (the process's own, then the jobserver's), so --jobs and the cores bound how many there are, not how many run at once
 cherenkov-cli-notice-jobserver-unusable = the make jobserver in the environment cannot be used ({ $cause }); the workers are not budgeted by it
 cherenkov-cli-notice-in-diff = --in-diff: { $skipped } not-called mutants of the changed tests' expansion not listed (counted above; not-called mutants on the diff's own lines are listed); changed-test mutants are judged by the changed tests alone, so a survivor means those tests do not catch it
+cherenkov-cli-notice-in-diff-candidates = --in-diff: { $candidates } changed-test candidates not listed: the mutants of the functions the changed tests might reach. A run records the changed tests and plans only those they call (not listed here, a plan cannot record)
 cherenkov-cli-notice-skipped-tests = tests left out of judging (--skip-test): { $tests }
 cherenkov-cli-notice-checkout-written = the run wrote to the checkout (left as they are): { $files }
