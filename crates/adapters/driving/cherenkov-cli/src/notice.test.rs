@@ -311,3 +311,17 @@ fn test_the_jobserver_notices_say_whether_the_workers_are_budgeted() {
         assert_eq!(text(&notice), line, "{notice}");
     }
 }
+
+#[test]
+fn test_a_json_notice_is_one_line_each_nested_cause_included() {
+    let out = said(
+        Format::Json,
+        &Notice::ViabilitySkipped {
+            cause: Report::new("cherenkov-run-application-file-syntax-errors"),
+        },
+    );
+    assert_eq!(out.matches('\n').count(), 1, "{out}");
+    assert!(out.ends_with('\n'), "{out}");
+    let envelope: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(envelope["code"], "cherenkov-cli-notice-viability-skipped");
+}

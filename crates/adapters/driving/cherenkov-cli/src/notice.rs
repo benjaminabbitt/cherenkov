@@ -1,8 +1,8 @@
 //! What a command noticed on its way and says on the error stream without
 //! failing: coded, with named data (the messages are
 //! `locales/en-US/messages.ftl`'s), and said through [`Say`] in the format
-//! the command prints in (`cli-support`'s `say_warning`: the diagnostic's
-//! envelope under JSON, `cherenkov: message` under text).
+//! the command prints in (the diagnostic's envelope under JSON, one compact
+//! line each; `cherenkov: message` under text).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -11,9 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use cherenkov_mutation::concept::Concept;
 use cherenkov_mutation::plan::{Diagnostics, SkipReason};
-use cli_support::say_warning;
 use coded_diagnostic::{Arg, Diagnostic, Report, code};
-use presentation::{Catalog, Format};
+use presentation::{Catalog, Format, write_json_line};
 
 /// The program's name, as a notice is prefixed with it under text.
 const PROG: &str = "cherenkov";
@@ -349,7 +348,10 @@ impl Say {
             return;
         }
         let Ok(mut to) = self.to.lock() else { return };
-        say_warning(notice, PROG, self.format, &self.catalog, &mut *to);
+        let _ = match self.format {
+            Format::Json => write_json_line(&mut *to, &self.catalog.envelope(notice)),
+            Format::Text => writeln!(to, "{PROG}: {}", self.catalog.message(notice)),
+        };
     }
 
     /// The format notices are said in.

@@ -1,0 +1,113 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+#
+# Cherenkov release config, the same shape as reprise's (GoReleaser's `rust`
+# builder, cargo-zigbuild + zig, *-musl Linux targets, sha256 checksums.txt).
+# A tag `vX.Y.Z` (pushed by the owner) makes .github/workflows/release.yml run
+# this; see RELEASING.md.
+#
+# --parallelism 1: both builds write target/<triple>/release/cherenkov, so they
+# must not run at once.
+# Validate locally without publishing:  just release-snapshot
+version: 2
+
+project_name: cherenkov
+
+builds:
+  # Two flavours of one program (CLAUDE.md, "The store"): `cherenkov`, the
+  # append-only default, and `cherenkov-purge`, the `purge` cargo feature, which
+  # has `store prune`. Both are built from the same package; only the feature
+  # and the released name differ.
+  #
+  # Adding a platform is a `targets:` entry here and a line in the workflow's
+  # `targets` input; the macOS and Windows entries wait for the cross-platform
+  # plan (.plan/cross-platform/plan.md), and macOS needs a macOS runner
+  # (reprise's release-completer.yml builds everything on one).
+  - id: cherenkov
+    builder: rust
+    binary: cherenkov
+    tool: cargo-zigbuild
+    command: build
+    flags:
+      - --release
+      - --locked
+      - --package=cherenkov
+    targets:
+      - x86_64-unknown-linux-musl
+
+  - id: cherenkov-purge
+    builder: rust
+    # cargo names the artifact `cherenkov`; the archive below releases it as
+    # cherenkov-purge (the rust builder copies only a file named `binary`).
+    binary: cherenkov
+    tool: cargo-zigbuild
+    command: build
+    flags:
+      - --release
+      - --locked
+      - --package=cherenkov
+      - --features=purge
+    targets:
+      - x86_64-unknown-linux-musl
+
+archives:
+  # One archive per flavour and platform:
+  # cherenkov_<ver>_linux_amd64.tar.gz, cherenkov-purge_<ver>_linux_amd64.tar.gz.
+  - id: cherenkov
+    ids: [cherenkov]
+    formats: [tar.gz]
+    name_template: "cherenkov_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE*
+      - README.md
+      - THIRD-PARTY-NOTICES.md
+  # The rust builder copies only a file named like cargo's artifact, so the
+  # purge build keeps the name `cherenkov` in dist/ and this archive (meta: it
+  # takes files, not builds, so {{ .Os }}/{{ .Arch }} are empty) puts it in as
+  # `cherenkov-purge`. One entry per target, beside the `targets:` ones.
+  - id: cherenkov-purge-linux-amd64
+    meta: true
+    formats: [tar.gz]
+    name_template: "cherenkov-purge_{{ .Version }}_linux_amd64"
+    files:
+      - src: dist/cherenkov-purge_x86_64-unknown-linux-musl/cherenkov
+        dst: cherenkov-purge
+        info:
+          mode: 0755
+      - LICENSE*
+      - README.md
+      - THIRD-PARTY-NOTICES.md
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+      - Merge pull request
+      - Merge branch
+
+release:
+  draft: false
+  prerelease: auto
+  name_template: "v{{.Version}}"
+  header: |
+    ## cherenkov v{{.Version}}
+
+    Two builds of one program, static (musl), linux x86-64:
+
+    - `cherenkov_{{.Version}}_linux_amd64.tar.gz`: the default, append-only.
+    - `cherenkov-purge_{{.Version}}_linux_amd64.tar.gz`: the build with
+      `store prune` (the `purge` feature).
+
+    Verify with the SHA256 sums in `checksums.txt`:
+
+    ```bash
+    sha256sum -c checksums.txt --ignore-missing
+    ```

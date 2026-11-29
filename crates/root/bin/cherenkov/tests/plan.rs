@@ -620,6 +620,46 @@ fn test_plan_in_diff_keeps_only_the_mutants_touching_an_added_line() {
     assert!(kept.iter().all(|(_, d)| d.contains(" g ")), "{kept:?}");
 }
 
+#[test]
+fn test_plan_in_diff_of_a_test_added_in_a_path_test_file_plans_every_function_of_its_package() {
+    let dir = TestDir::new("cherenkov-indiff-tests");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"pt\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        "pub fn f(a: i32) -> i32 { a + 1 }\npub fn g(a: i32) -> i32 { a * 2 }\n#[cfg(test)]\n#[path = \"lib.test.rs\"]\nmod tests;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.test.rs"),
+        "use super::*;\n#[test]\nfn test_f() { assert_eq!(f(1), 2); }\n",
+    )
+    .unwrap();
+    let diff = dir.join("change.diff");
+    std::fs::write(
+        &diff,
+        "--- a/src/lib.test.rs\n+++ b/src/lib.test.rs\n@@ -1,0 +2,2 @@\n+#[test]\n+fn test_f() { assert_eq!(f(1), 2); }\n",
+    )
+    .unwrap();
+    let kept = listing(&plan(
+        &dir,
+        &[
+            "--operators",
+            "cargo-mutants",
+            "--in-diff",
+            diff.to_str().unwrap(),
+        ],
+    ));
+    // The diff adds no application line, but it changes a test: every
+    // function of the test's package is planned, as `run` does.
+    assert!(kept.iter().any(|(_, d)| d.contains(" f ")), "{kept:?}");
+    assert!(kept.iter().any(|(_, d)| d.contains(" g ")), "{kept:?}");
+}
+
 // --- Several operator sets at once: `--operators a,b,file.toml`.
 
 fn mutant_count(dir: &Path, operators: &str) -> usize {

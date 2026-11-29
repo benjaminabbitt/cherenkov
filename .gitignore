@@ -20,3 +20,4 @@ __pycache__/
 # cargo-mutants output (just mutants, cargo mutants --in-diff)
 /mutants.out/
 /mutants.out.old/
+dist/

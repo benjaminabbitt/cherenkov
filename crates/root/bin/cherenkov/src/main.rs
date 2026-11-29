@@ -666,7 +666,9 @@ fn plan(
         say.say(&Notice::Operators { label });
     }
     let plans = match in_diff {
-        Some(file) => run::in_diff(project.plans.clone(), file, dir)?,
+        Some(file) => {
+            run::planned_in_diff(project.plans.clone(), file, dir, &selection.test_packages)?
+        }
         None => project.plans.clone(),
     };
     if names {
