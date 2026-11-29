@@ -42,16 +42,17 @@ the `encodings.txt` beside `cherenkov-run-wire`'s and `cherenkov-run-domain`'s
 tests holds every message's and refusal's bytes, and those tests fail on any
 change to them.
 
-The angzarr pins are one full commit, `33528cf` of github.com/angzarr-io/angzarr
+The angzarr pins are one full commit, `9ca641e` of github.com/angzarr-io/angzarr
 (core, embedded, router, build and platform are crates of that one workspace).
 angzarr's spec (angzarr-project's `proto/` and `features/`) reaches it as the
 `angzarr-project` cargo package, at the rev angzarr pins: the lock holds it,
 and no repository in the chain carries a submodule.
 The generic substrate is rust-support's (github.com/benjaminabbitt/rust-support),
-every crate of it at one full commit, `e92609d`, the one angzarr pins:
+every crate of it at one full commit, `a23f001`, the one angzarr pins:
 `coded-diagnostic` (imported as `coded_diagnostic`), `presentation`,
 `cli-support`, `file-lock`, `file-system` and `os`. The lock holds one core and
-one `coded-diagnostic`. `Recovery` is angzarr-ports'
+one `coded-diagnostic` (and `tidemark`, `tidemark-prost`, which angzarr's wire
+versioning brings). `Recovery` is angzarr-ports'
 (`cherenkov_run_ports::Recovery` re-exports it). A change to what an aggregate's state holds or how its events
 fold bumps `cherenkov-run-domain`'s minor version: it is the rules version
 under which snapshots are kept. Its replay fixtures
@@ -122,6 +123,18 @@ of the inherited descriptors; its `// SAFETY:` comment says why that holds
 (joined once, at the start of a run, before the process opens a file of its
 own). `unsafe_code` is `deny` in the workspace lints, that function carries
 the only `allow`, and `tests/unsafe_sites.rs` of that crate counts it.
+
+The store file is stamped with the wire version that wrote its rows (angzarr's
+migration 0009): opening an older store backs it up beside it
+(`runs.sqlite.pre-<level>-<time>`), migrates it and maps its pages on read; a
+store of the oldest wire shape holding pending outbox entries or dead letters
+is refused, untouched (`angzarr-ports-store-wire-legacy-transient`), as is one
+a newer build wrote. `cherenkov-wiring/tests/fixtures/pre-wire-stamp/` holds
+stores the build before the stamp made; `tests/migrated.rs` opens them.
+
+The bus is served with a stop: the run layer fires it from the bus's reports
+when the run has ended (`layer::Progress`), and a dry run drains to the heads
+(`Serving::drain`).
 
 # Hooks and CI
 
