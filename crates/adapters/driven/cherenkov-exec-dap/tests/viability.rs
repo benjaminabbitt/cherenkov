@@ -888,3 +888,132 @@ fn test_a_procedural_macro_dependency_is_checked_in_the_scratch_directory_of_a_s
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+// --- Path dependencies outside the workspace: the scratch copy holds only
+// the workspace, so its manifests name those crates by absolute path.
+
+fn absolutised(manifest: &str) -> String {
+    cherenkov_exec_dap::viability::absolutise_paths(
+        manifest,
+        Path::new("/w/ws/member"),
+        Path::new("/w/ws"),
+    )
+    .expect("the manifest has a path to rewrite")
+}
+
+#[test]
+fn test_a_path_dependency_outside_the_workspace_becomes_absolute_in_every_dependency_table() {
+    let got = absolutised(
+        "[dependencies]\na = { path = \"../../a\" }\n\
+         [dev-dependencies]\nb = { path = \"../../../b\", version = \"1\" }\n\
+         [build-dependencies.c]\npath = \"../../c\"\n\
+         [target.'cfg(unix)'.dependencies]\nd = { path = \"../../d\" }\n\
+         [target.'cfg(unix)'.dev-dependencies]\ne = { path = \"../../e\" }\n\
+         [patch.crates-io]\nf = { path = \"../../f\" }\n\
+         [workspace.dependencies]\ng = { path = \"../../g\" }\n",
+    );
+    for (name, at) in [
+        ("a", "/w/a"),
+        ("b", "/b"),
+        ("c", "/w/c"),
+        ("d", "/w/d"),
+        ("e", "/w/e"),
+        ("f", "/w/f"),
+        ("g", "/w/g"),
+    ] {
+        assert!(
+            got.contains(&format!("path = \"{at}\"")),
+            "{name} is at {at}: {got}"
+        );
+    }
+}
+
+#[test]
+fn test_a_path_inside_the_workspace_or_already_absolute_is_left_as_written() {
+    let manifest = "[dependencies]\nin = { path = \"../sibling\" }\nabs = { path = \"/elsewhere/x\" }\nreg = \"1\"\n";
+    assert_eq!(
+        cherenkov_exec_dap::viability::absolutise_paths(
+            manifest,
+            Path::new("/w/ws/member"),
+            Path::new("/w/ws")
+        ),
+        None
+    );
+}
+
+#[test]
+fn test_rewriting_a_path_keeps_the_rest_of_the_manifest_byte_for_byte() {
+    let got = absolutised(
+        "# the member\n[package]\nname = \"m\"   # name\n\n[dependencies]\nx   =   { path = \"../../x\" }  # out\ny = \"1\"\n",
+    );
+    assert_eq!(
+        got,
+        "# the member\n[package]\nname = \"m\"   # name\n\n[dependencies]\nx   =   { path = \"/w/x\" }  # out\ny = \"1\"\n"
+    );
+}
+
+#[test]
+fn test_a_path_in_package_metadata_is_not_a_dependency_and_is_left_alone() {
+    let manifest = "[package.metadata.tool.dependencies]\nx = { path = \"../../x\" }\n";
+    assert_eq!(
+        cherenkov_exec_dap::viability::absolutise_paths(
+            manifest,
+            Path::new("/w/ws/member"),
+            Path::new("/w/ws")
+        ),
+        None
+    );
+}
+
+#[test]
+fn test_a_workspace_with_a_path_dependency_outside_it_is_checked() {
+    use cherenkov_exec_dap::viability::check;
+    let dir = workspace("outside");
+    let ext = TestDir::new("cherenkov-via-outside-ext");
+    std::fs::create_dir_all(ext.join("src")).unwrap();
+    std::fs::write(
+        ext.join("Cargo.toml"),
+        "[package]\nname = \"ext\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(ext.join("src/lib.rs"), "pub fn one() -> u32 { 1 }\n").unwrap();
+    std::fs::write(
+        dir.join("member/Cargo.toml"),
+        format!(
+            "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\next = {{ path = \"{}\" }}\n",
+            // Relative, as a project writes it.
+            relative(&dir.join("member"), &ext)
+        ),
+    )
+    .unwrap();
+    let lib = format!("{LIB}pub fn e() -> u32 {{ ext::one() }}\n");
+    std::fs::write(dir.join("member/src/lib.rs"), &lib).unwrap();
+    let cs = [candidate_at(&lib, "{ 4 }", "{ Foo::new() }")];
+    let got = check(
+        Path::new("cargo"),
+        &dir,
+        &dir.join("member"),
+        &Default::default(),
+        &cs,
+        &mut |_| {},
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(
+        got.rejected.contains_key(&id("{ 4 }")),
+        "{:?}",
+        got.rejected
+    );
+}
+
+/// `to` as a path relative to the directory `from`.
+fn relative(from: &Path, to: &Path) -> String {
+    let up = from.components().count() - 1;
+    let to: Vec<_> = to.components().skip(1).collect();
+    let mut path = PathBuf::new();
+    for _ in 0..up {
+        path.push("..");
+    }
+    path.extend(to);
+    path.display().to_string()
+}
