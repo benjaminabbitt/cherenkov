@@ -601,29 +601,31 @@ fn test_run_of_a_changed_test_runs_the_mutants_it_calls_with_that_test_alone() {
         .iter()
         .map(|d| d["function"].as_str().unwrap().to_string())
         .collect();
-    // The changed test calls run, is_even and double; nothing calls triple
-    // but core's own test, which did not change: its mutants are counted,
-    // not listed. `id_of`'s mutant is unviable, which rustc says whether or
-    // not a test calls it: it is listed with that verdict.
+    // The changed test calls run, is_even and double. `triple` and `id_of`
+    // are in packages the test's package reaches, but no changed test calls
+    // them: they are not planned, not decided, not counted.
     assert_eq!(
         called,
-        ["double", "id_of", "is_even", "run"]
-            .map(String::from)
-            .into()
+        ["double", "is_even", "run"].map(String::from).into()
     );
-    let decisions = decided(&out.stdout);
-    let id_of: Vec<&Value> = decisions
+    let planned: std::collections::BTreeSet<String> = documents(&out.stdout)
         .iter()
-        .filter(|d| d["function"] == "id_of")
-        .map(|d| &d["verdict"])
+        .filter(|d| d["event"] == "mutant.planned")
+        .map(|d| d["function"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(id_of, ["unviable"]);
-    let finished = documents(&out.stdout)
-        .into_iter()
-        .find(|d| d["event"] == "run.finished")
-        .unwrap();
-    // `triple`'s five mutants.
-    assert_eq!(finished["counts"]["not-called"], 5);
+    assert_eq!(planned, called, "the run's size is what the tests reach");
+    let finished = finished_of(&out.stdout);
+    assert!(finished["counts"].get("not-called").is_none(), "{finished}");
+    assert!(
+        finished["counts"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|n| n.as_u64().unwrap())
+            .sum::<u64>()
+            == planned_count(&out.stdout),
+        "{finished}"
+    );
     let stderr = documents(&out.stdout)
         .iter()
         .filter(|d| d["event"] == "program.prepared")
@@ -1049,6 +1051,14 @@ fn origins_by_function(stdout: &[u8]) -> std::collections::BTreeMap<String, Stri
             )
         })
         .collect()
+}
+
+/// How many mutants a run planned.
+fn planned_count(stdout: &[u8]) -> u64 {
+    documents(stdout)
+        .iter()
+        .filter(|d| d["event"] == "mutant.planned")
+        .count() as u64
 }
 
 /// The `run.finished` document of a run.

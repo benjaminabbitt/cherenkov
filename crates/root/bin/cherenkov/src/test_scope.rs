@@ -87,6 +87,9 @@ pub fn reach(packages: &[Package], package: &str) -> BTreeSet<String> {
     reached
 }
 
+/// For each package with changed tests, the mutants those tests reach.
+pub type Reached = BTreeMap<String, BTreeSet<MutantId>>;
+
 /// Which test programs a run builds and which mutants each judges.
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
@@ -163,15 +166,43 @@ impl Scope {
     /// `changed` tests, found in the diff, also judge: for each package
     /// that has one, the mutants of every function in the packages it
     /// reaches (itself and its workspace dependencies), among `plans`
-    /// (all the mutants of the code). Those the package's program was not judging already are judged by the
-    /// changed tests alone (so too a mutant of changed code in another
-    /// package).
+    /// (all the mutants of the code). These are the expansion's candidates:
+    /// which of them a changed test calls is for a recording of the changed
+    /// tests to say ([`Scope::with_changed_tests_reaching`]). Those the
+    /// package's program was not judging already are judged by the changed
+    /// tests alone (so too a mutant of changed code in another package).
     pub fn with_changed_tests(
+        self,
+        changed: &[ChangedTest],
+        plans: &[MutantPlan],
+        packages: &[Package],
+        root: &Path,
+    ) -> Scope {
+        self.expanded(changed, plans, packages, root, None)
+    }
+
+    /// As [`Scope::with_changed_tests`], but only the mutants `reached` names
+    /// for a package are the changed tests' to judge: the other functions of
+    /// its packages are not planned. A package whose changed tests reach
+    /// nothing has no program built for them.
+    pub fn with_changed_tests_reaching(
+        self,
+        changed: &[ChangedTest],
+        plans: &[MutantPlan],
+        packages: &[Package],
+        root: &Path,
+        reached: &Reached,
+    ) -> Scope {
+        self.expanded(changed, plans, packages, root, Some(reached))
+    }
+
+    fn expanded(
         mut self,
         changed: &[ChangedTest],
         plans: &[MutantPlan],
         packages: &[Package],
         root: &Path,
+        reached: Option<&Reached>,
     ) -> Scope {
         for test in changed {
             if let Some(package) = package_of(packages, &root.join(&test.file)) {
@@ -183,7 +214,8 @@ impl Scope {
         }
         let owners: Vec<String> = self.changed.keys().cloned().collect();
         for owner in owners {
-            let reached = reach(packages, &owner);
+            let within = reach(packages, &owner);
+            let wanted = reached.map(|r| r.get(&owner).cloned().unwrap_or_default());
             let mut judged = self
                 .judges
                 .get(&owner)
@@ -193,7 +225,9 @@ impl Scope {
                 let Some(package) = package_of(packages, &root.join(&plan.file)) else {
                     continue;
                 };
-                if !reached.contains(package) {
+                if !within.contains(package)
+                    || wanted.as_ref().is_some_and(|w| !w.contains(&plan.id))
+                {
                     continue;
                 }
                 self.mutated.insert(package.to_string());
@@ -201,7 +235,9 @@ impl Scope {
                     only.insert(plan.id.clone());
                 }
             }
-            self.judges.insert(owner.clone(), Arc::new(judged));
+            if !judged.is_empty() {
+                self.judges.insert(owner.clone(), Arc::new(judged));
+            }
             self.only_changed.insert(owner, Arc::new(only));
         }
         self
