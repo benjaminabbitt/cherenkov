@@ -783,3 +783,97 @@ fn test_a_run_names_the_file_a_test_wrote_in_the_checkout_and_leaves_it() {
     assert!(!said.contains("tests/writes.rs"), "{said}");
     assert!(dir.join("written-by-test.txt").is_file(), "the file stays");
 }
+
+/// A workspace of a crate with a procedural-macro dependency (a member, so
+/// that nothing is fetched and the viability check's copy holds it) whose `never_called` returns a type with no
+/// `Default`, and a test that never calls it.
+fn uncalled_unviable_crate(tag: &str) -> test_dir::TestDir {
+    let dir = test_dir::TestDir::new(&format!("cherenkov-{tag}"));
+    let write = |path: &str, text: &str| {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"pm\", \"fx\"]\nresolver = \"2\"\n",
+    );
+    write(
+        "pm/Cargo.toml",
+        "[package]\nname = \"pm\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
+    );
+    write(
+        "pm/src/lib.rs",
+        "#[proc_macro]\npub fn id(i: proc_macro::TokenStream) -> proc_macro::TokenStream { i }\n",
+    );
+    write(
+        "fx/Cargo.toml",
+        "[package]\nname = \"fx\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dev-dependencies]\npm = { path = \"../pm\" }\n",
+    );
+    write(
+        "fx/src/lib.rs",
+        "pub struct Plain { pub n: u32 }\npub fn add(a: u32, b: u32) -> u32 { a + b }\npub fn never_called() -> Plain { Plain { n: 1 } }\n\
+         #[cfg(test)]\nmod tests {\n    #[test]\n    fn test_add() {\n        assert_eq!(super::add(1, 2), 3);\n    }\n}\n",
+    );
+    dir
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_decides_a_mutant_rustc_rejects_unviable_though_no_test_calls_its_function() {
+    let dir = uncalled_unviable_crate("uncalled-unviable");
+    let out = Command::new(env!("CARGO_BIN_EXE_cherenkov"))
+        .arg("run")
+        .arg(dir.join("fx"))
+        .args(["--ephemeral", "--format", "json"])
+        .env_remove("CARGO_TARGET_DIR")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let default_body: Vec<Value> = decided(&out.stdout)
+        .into_iter()
+        .filter(|d| d["function"] == "never_called" && d["verdict"] == "unviable")
+        .collect();
+    assert!(
+        !default_body.is_empty(),
+        "no unviable mutant of never_called: {:?}",
+        decided(&out.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("viability-skipped"), "{stderr}");
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_checks_viability_with_cargo_target_dir_set_and_says_each_notice_on_one_line() {
+    let dir = uncalled_unviable_crate("viability-shared-target");
+    let target = test_dir::TestDir::new("cherenkov-viability-shared-target-dir");
+    let out = Command::new(env!("CARGO_BIN_EXE_cherenkov"))
+        .arg("run")
+        .arg(dir.join("fx"))
+        .args(["--ephemeral", "--format", "json"])
+        .env("CARGO_TARGET_DIR", &*target)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!stderr.contains("viability-skipped"), "{stderr}");
+    let notices: Vec<Value> = stderr
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("not one document: {l}: {e}")))
+        .collect();
+    assert!(
+        notices
+            .iter()
+            .any(|n| n["code"] == "cherenkov-cli-notice-viability"),
+        "{stderr}"
+    );
+}
