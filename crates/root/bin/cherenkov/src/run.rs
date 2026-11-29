@@ -1111,6 +1111,53 @@ mod tests {
         assert_eq!(routed.test_args, ["--skip", "bus::slow", "--exact"]);
     }
 
+    /// The routing of a test program whose binary is a script saying `listing`
+    /// to `--list`.
+    fn routed_for_listing(tag: &str, listing: &str) -> Routed {
+        let dir = test_dir::TestDir::new(&format!("cherenkov-run-routed-{tag}"));
+        let binary = dir.join("tests");
+        crate::fake_tool::install(&binary, &format!("#!/bin/sh\nprintf '{listing}'\n"));
+        let tools = tools();
+        let heard = Heard::default();
+        let say = say_into(&heard);
+        let asked = Asked {
+            root: Path::new("/w"),
+            tools: &tools,
+            languages: &[],
+            tests: &[],
+            format: Format::Text,
+            say: &say,
+        };
+        let program = TestProgram {
+            binary,
+            package_dir: dir.to_path_buf(),
+            env: Vec::new(),
+        };
+        let scope = Scope::of(
+            &TestPackages::Mutated,
+            &[],
+            &[package("a")],
+            Path::new("/w"),
+        );
+        routed(
+            &asked,
+            Path::new("cargo"),
+            &[package("a")],
+            &scope,
+            &program,
+        )
+    }
+
+    #[test]
+    fn test_a_program_that_lists_its_tests_is_routed_as_libtest() {
+        assert!(routed_for_listing("lists", "bus::one: test\\n").libtest);
+    }
+
+    #[test]
+    fn test_a_program_that_lists_no_tests_is_not_routed_as_libtest() {
+        assert!(!routed_for_listing("silent", "").libtest);
+    }
+
     #[test]
     fn test_the_go_scratch_directory_of_a_run_that_panics_is_removed() {
         let base = test_dir::TestDir::new("cherenkov-go-scratch");
