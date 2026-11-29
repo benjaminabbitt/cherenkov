@@ -736,36 +736,63 @@ fn test_a_failed_run_does_not_cancel_a_program_that_already_finished() {
     assert_eq!(hung.cancels(), 1);
 }
 
-/// Counts the sessions it closes.
-struct Counts(Arc<std::sync::atomic::AtomicUsize>);
+/// Its baseline waits for `go`; it tells `closed` each session it closes.
+struct Gated {
+    go: std::sync::mpsc::Receiver<()>,
+    closed: std::sync::mpsc::Sender<usize>,
+    program: usize,
+}
 
-impl MutantExecutor for Counts {
+impl MutantExecutor for Gated {
     fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 
     fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        let _ = self.go.recv();
         Ok(exited(0).into())
     }
 
     fn close_session(&mut self) {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _ = self.closed.send(self.program);
     }
 }
 
 #[test]
-fn test_a_failed_run_closes_every_program_exactly_once() {
-    let closes: Vec<_> = (0..2)
-        .map(|_| Arc::new(std::sync::atomic::AtomicUsize::new(0)))
-        .collect();
-    let set: Vec<Box<dyn MutantExecutor + Send>> = vec![
-        Box::new(Broken),
-        Box::new(Counts(closes[0].clone())),
-        Box::new(Counts(closes[1].clone())),
-    ];
-    // Every program is started (one per job) and closes its own session.
-    prepare(&plans(), set, &[], 3, &mut |_| {});
-    for c in &closes {
-        assert_eq!(c.load(std::sync::atomic::Ordering::SeqCst), 1);
+fn test_a_failed_run_closes_every_program_it_started_exactly_once_whenever_it_finishes() {
+    // The failing program ends the batch while the others are held in their
+    // baselines: `prepare` has returned before any of them has finished, and
+    // each still closes its own session, once, when it does.
+    let (closed, closes) = std::sync::mpsc::channel();
+    let (gates, set): (Vec<_>, Vec<Box<dyn MutantExecutor + Send>>) = (1..=2)
+        .map(|program| {
+            let (go, wait) = std::sync::mpsc::channel();
+            let executor = Box::new(Gated {
+                go: wait,
+                closed: closed.clone(),
+                program,
+            }) as Box<dyn MutantExecutor + Send>;
+            (go, executor)
+        })
+        .unzip();
+    drop(closed);
+    let mut set = set;
+    set.insert(0, Box::new(Broken));
+    let back = prepare(&plans(), set, &[], 3, &mut |_| {});
+    // Forced: nothing of the held programs has closed yet.
+    assert!(closes.try_recv().is_err(), "closed before it finished");
+    assert!(
+        back.len() < 3,
+        "the held programs are abandoned, not handed back"
+    );
+    for go in &gates {
+        go.send(()).unwrap();
     }
+    let mut seen: Vec<usize> = (0..2)
+        .map(|_| closes.recv_timeout(Duration::from_secs(10)).unwrap())
+        .collect();
+    seen.sort();
+    assert_eq!(seen, [1, 2]);
+    // Every sender is gone once the threads end: nothing closes twice.
+    assert!(closes.recv_timeout(Duration::from_secs(10)).is_err());
 }
