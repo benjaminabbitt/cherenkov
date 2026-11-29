@@ -62,6 +62,25 @@ a bump leaves `test_the_current_rules_version_has_its_fixtures` red until `just
 regen-replay-fixtures` records the new directory, which it never overwrites; the
 older directories stay and keep replaying.
 
+# Build configuration
+
+`cherenkov.toml` at the project root (committed, never under `.cherenkov/`) says
+how the project is built: `[build]` `features`, `all_features`,
+`no_default_features`, `args` and `env`, and `[build.package.<name>] features`
+(`--features <name>/<feature>`); the shape and its meaning are in the README
+("Building the project"). `cherenkov/src/project_config.rs` reads it through
+rust-support's `tidemark` registry (`tidemark`, `tidemark-files`,
+`tidemark-toml`, at the rust-support commit above): the version is the root key
+`version`, `Project` is the current version's type, and the next version is a
+new type, a `TryFrom` and one `.forward` in `project_config::registry` (a new
+version of the format is a version of the file, never a silent change of
+version 1). A key no version knows is refused (`deny_unknown_fields`, a coded
+`bad-project-config`), as is a version newer than the build's. Precedence, strongest
+first: `--cargo-arg`, `cherenkov.toml` (a key it sets replaces mutants.toml's
+counterpart), `.cargo/mutants.toml` (still read; filters and test scope stay
+there). `[build] env` reaches the cargo calls that build and check
+(`exec_dap::toolchain::CargoBuild`), not the test programs' own environment.
+
 # Layout
 
 Crates are in `crates/<ring>/<role>/<crate>`, and the directory is the role

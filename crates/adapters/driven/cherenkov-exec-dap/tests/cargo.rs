@@ -304,7 +304,7 @@ fn test_test_programs_are_built_for_the_named_packages_and_the_workspace_without
     let named = build_rust_test_programs_of(
         &cargo.path(),
         here,
-        &["--locked".to_string()],
+        &cherenkov_exec_dap::toolchain::CargoBuild::args(&["--locked".to_string()]),
         &["a".to_string(), "b".to_string()],
         &mut |_| {},
     )
@@ -333,7 +333,7 @@ fn test_a_cargo_test_build_that_fails_is_an_error() {
     let error = build_rust_test_programs_of(
         &cargo.path(),
         std::path::Path::new("/"),
-        &[],
+        &Default::default(),
         &[],
         &mut |_| {},
     )
