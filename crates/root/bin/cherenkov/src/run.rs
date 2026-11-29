@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use coded_diagnostic::Report;
 use presentation::Format;
@@ -698,23 +698,35 @@ fn plan_language(
     Ok(plan_selected(root, &syntax, &profiles, sets, selection)?.plans)
 }
 
-/// The make jobserver the environment names (`CARGO_MAKEFLAGS`,
-/// `MAKEFLAGS`), joined, when it names one: the workers then each run on a
-/// token of it. Says when it applies, and when it names one that cannot be
+/// What joining the make jobserver the environment names came to.
+static JOBSERVER: OnceLock<Result<Option<Arc<Throttle>>, String>> = OnceLock::new();
+
+/// Join the make jobserver the environment names (`CARGO_MAKEFLAGS`,
+/// `MAKEFLAGS`), if it names one. Called first in `main`: the descriptors it
+/// names are taken over before the process opens any of its own.
+pub fn join_jobserver() {
+    let joined = cherenkov_jobserver::from_env()
+        .map(|found| found.map(Arc::new))
+        .map_err(|e| e.to_string());
+    let _ = JOBSERVER.set(joined);
+}
+
+/// The jobserver joined, when there is one: the workers each run on a token
+/// of it. Says when it applies, and when it names one that could not be
 /// joined; with none, the workers are `--jobs` or the machine's.
 fn jobserver_budget(say: &Say) -> Option<Arc<Throttle>> {
-    match cherenkov_jobserver::from_env(|name| std::env::var(name).ok()) {
-        Ok(Some(throttle)) => {
+    match JOBSERVER.get() {
+        Some(Ok(Some(throttle))) => {
             say.say(&Notice::Jobserver);
-            Some(Arc::new(throttle))
+            Some(throttle.clone())
         }
-        Ok(None) => None,
-        Err(e) => {
+        Some(Err(cause)) => {
             say.say(&Notice::JobserverUnusable {
-                cause: e.to_string(),
+                cause: cause.clone(),
             });
             None
         }
+        _ => None,
     }
 }
 

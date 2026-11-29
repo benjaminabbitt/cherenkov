@@ -114,9 +114,14 @@ runs a program (the process's own token for one worker, the jobserver's for
 the rest), so any number of runs and a hook under one jobserver run no more
 workers at once than it allows. A run says which applied: the `workers`
 notice for the machine's size, and `workers share a make jobserver` for a
-jobserver. Without one, nothing is bound but `--jobs`. The protocol is
-`cherenkov-jobserver`'s (the `jobserver` crate's `from_env` is `unsafe`, which
-the workspace forbids; the crate is the tests' second implementation).
+jobserver. Without one, nothing is bound but `--jobs`. The protocol is the `jobserver` crate's, behind
+`cherenkov-jobserver` (a helper thread asks it for a token when a worker waits
+for one). The workspace's one `unsafe` is there: `inherited()` calls the
+crate's `Client::from_env_ext`, which is `unsafe` because it takes ownership
+of the inherited descriptors; its `// SAFETY:` comment says why that holds
+(joined once, at the start of a run, before the process opens a file of its
+own). `unsafe_code` is `deny` in the workspace lints, that function carries
+the only `allow`, and `tests/unsafe_sites.rs` of that crate counts it.
 
 # Hooks and CI
 

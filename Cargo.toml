@@ -69,10 +69,9 @@ globset = "0.4.21"
 regex = "1.13.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
-# GNU make's jobserver, as cargo shares it: the tests' own jobserver, to hold
-# the protocol Cherenkov speaks (`cherenkov-jobserver`) against another
-# implementation of it. Production code does not use it: its `from_env` is
-# `unsafe`, which the workspace forbids.
+# GNU make's jobserver, as cargo shares it (`cherenkov-jobserver`): the protocol is
+# the crate's. Its `Client::from_env` is `unsafe`; the one `allow(unsafe_code)`
+# of the workspace is the function that calls it.
 jobserver = "0.1.35"
 sha2 = "0.11.1"
 streaming-iterator = "0.1.9"
@@ -87,7 +86,9 @@ object = { version = "0.41.0", default-features = false, features = ["read", "st
 walkdir = "2.5.0"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny`, not `forbid`: the one function that joins the inherited jobserver
+# (`cherenkov-jobserver`) allows it, and a test counts that allow.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

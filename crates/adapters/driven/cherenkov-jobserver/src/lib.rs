@@ -1,253 +1,200 @@
 //! A GNU make jobserver as a run's CPU budget.
 //!
 //! Make, cargo and the tools they start share their parallelism through a
-//! jobserver (<https://www.gnu.org/software/make/manual/html_node/POSIX-Jobserver.html>):
-//! a pipe or a fifo holding one byte for each job that may run beyond the
-//! one every client has implicitly. A client reads a byte before it starts
-//! one more job and writes the same byte back when the job ends. A run
-//! started under one ([`from_env`]) holds a token while a worker executes
-//! ([`Throttled`]), so several runs and a hook, all under the same
-//! jobserver, run no more workers at once than the jobserver's tokens and
-//! their implicit ones.
-//!
-//! The protocol is spoken here, not by the `jobserver` crate: its
-//! `from_env` takes ownership of the inherited file descriptors, which is
-//! `unsafe`, and the workspace forbids `unsafe`. The descriptors are opened
-//! again through `/dev/fd` instead, which names the same pipe. That crate
-//! is what the tests hold this against.
+//! jobserver: tokens, one for each job that may run beyond the one every
+//! client has implicitly. A run started under one ([`from_env`]) holds a
+//! token while a worker executes ([`Throttled`]), so several runs and a
+//! hook, all under the same jobserver, run no more workers at once than its
+//! tokens and their implicit ones. The protocol (pipes, fifos, named
+//! semaphores) is the `jobserver` crate's; this is the seam: the implicit
+//! token, and the one `unsafe` call the crate's `from_env` needs.
 
 mod throttled;
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+
+use jobserver::{Acquired, Client, FromEnvErrorKind, HelperThread};
 
 pub use throttled::Throttled;
-
-/// The variables a jobserver is named in, in the order cargo's `jobserver`
-/// reads them.
-/// How long a wait for a token sleeps between looks.
-const LOOK: Duration = Duration::from_millis(5);
-
-/// `O_NONBLOCK`.
-const NONBLOCK: i32 = rustix::fs::OFlags::NONBLOCK.bits() as i32;
-
-const VARIABLES: [&str; 3] = ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
 
 /// Why a jobserver the environment names could not be joined.
 #[derive(Debug)]
 pub struct Unusable {
-    /// What it was named as.
-    pub auth: String,
     pub cause: String,
 }
 
 impl std::fmt::Display for Unusable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "jobserver {}: {}", self.auth, self.cause)
+        write!(f, "{}", self.cause)
     }
 }
 
 impl std::error::Error for Unusable {}
 
-/// How a jobserver is named.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Auth {
-    /// Inherited descriptors: the read end, the write end.
-    Fds(i32, i32),
-    Fifo(PathBuf),
-}
-
-/// The last jobserver the make flags name, as written.
-fn named(flags: &str) -> Option<&str> {
-    flags
-        .split_whitespace()
-        .filter_map(|word| {
-            word.strip_prefix("--jobserver-auth=")
-                .or_else(|| word.strip_prefix("--jobserver-fds="))
-        })
-        .next_back()
-}
-
-fn parse(auth: &str) -> Result<Auth, String> {
-    if let Some(path) = auth.strip_prefix("fifo:") {
-        return Ok(Auth::Fifo(PathBuf::from(path)));
-    }
-    let (read, write) = auth
-        .split_once(',')
-        .ok_or_else(|| "neither `R,W` nor `fifo:PATH`".to_string())?;
-    let fd = |text: &str| {
-        text.parse::<i32>()
-            .map_err(|_| format!("`{text}` is not a descriptor"))
-    };
-    let (read, write) = (fd(read)?, fd(write)?);
-    if read < 0 || write < 0 {
-        return Err("closed: the parent make did not pass it on".to_string());
-    }
-    Ok(Auth::Fds(read, write))
-}
-
-/// The reading end, which never blocks (a wait for a token also waits for
-/// the implicit one to be free, which a blocked read could not see), and
-/// the writing end.
-fn open(auth: &Auth) -> io::Result<(File, File)> {
-    let mut reading = OpenOptions::new();
-    reading.read(true).custom_flags(NONBLOCK);
-    let mut writing = OpenOptions::new();
-    writing.write(true);
-    match auth {
-        Auth::Fds(read, write) => Ok((
-            reading.open(format!("/dev/fd/{read}"))?,
-            writing.open(format!("/dev/fd/{write}"))?,
-        )),
-        // A fifo opened for reading alone waits for a writer.
-        Auth::Fifo(path) => Ok((
-            reading.write(true).open(path)?,
-            writing.read(true).open(path)?,
-        )),
+/// The jobserver this process's environment names (`CARGO_MAKEFLAGS`,
+/// `MAKEFLAGS`, `MFLAGS`), if it names one. One that cannot be joined
+/// (closed or non-pipe descriptors, a path that does not open) is an error:
+/// the run goes on without a budget and says so.
+///
+/// Call it once, early (the run does, before it opens anything of its own).
+pub fn from_env() -> Result<Option<Throttle>, Unusable> {
+    match inherited() {
+        Ok(client) => Throttle::new(client).map(Some).map_err(|e| Unusable {
+            cause: e.to_string(),
+        }),
+        Err(e) => match e.kind() {
+            FromEnvErrorKind::NoEnvVar | FromEnvErrorKind::NoJobserver => Ok(None),
+            _ => Err(Unusable {
+                cause: e.to_string(),
+            }),
+        },
     }
 }
 
-/// The jobserver the environment names (`get` reads a variable), if it
-/// names one. A name that cannot be joined (closed descriptors, a path that
-/// does not open) is an error: the run goes on without a budget and says so.
-pub fn from_env(get: impl Fn(&str) -> Option<String>) -> Result<Option<Throttle>, Unusable> {
-    let Some(flags) = VARIABLES.iter().find_map(|name| get(name)) else {
-        return Ok(None);
-    };
-    let Some(auth) = named(&flags) else {
-        return Ok(None);
-    };
-    let unusable = |cause: String| Unusable {
-        auth: auth.to_string(),
-        cause,
-    };
-    let parsed = parse(auth).map_err(unusable)?;
-    let (read, write) = open(&parsed).map_err(|e| unusable(e.to_string()))?;
-    Ok(Some(Throttle {
-        implicit: AtomicBool::new(false),
-        read,
-        write,
-    }))
+/// The only `unsafe` of the workspace: the jobserver the environment names,
+/// joined by the `jobserver` crate.
+///
+/// `Client::from_env_ext` is `unsafe`; its documented contract is: "This
+/// function is `unsafe` to call on Unix specifically as it transitively
+/// requires usage of the `from_raw_fd` function, which is itself unsafe in
+/// some circumstances. It's recommended to call this function very early in
+/// the lifetime of a program before any other file descriptors are opened.
+/// That way you can make sure to take ownership properly of the file
+/// descriptors passed down, if any. It is ok to call this function any
+/// number of times."
+#[allow(unsafe_code)]
+fn inherited() -> Result<Client, jobserver::FromEnvError> {
+    // SAFETY: the process joins the jobserver once, at the start of a run,
+    // before it opens any file of its own (`from_env`'s caller is the run's
+    // start: the store, the build and the debuggers all come after). The
+    // descriptors `--jobserver-auth=R,W` names are therefore the ones the
+    // parent passed, not ones this process has since opened, so taking
+    // ownership of them is sound. `check_pipe` makes the crate refuse a
+    // descriptor that is not a pipe.
+    unsafe { Client::from_env_ext(true).client }
+}
+
+/// A token a worker runs on.
+enum Token {
+    /// The process's own.
+    Implicit,
+    /// One of the jobserver's, given back to it when dropped.
+    Given { _acquired: Acquired },
+    /// The jobserver failed to give one (its other end is gone): the work
+    /// goes on, unbudgeted.
+    Unbudgeted,
+}
+
+/// What the waiting workers and the helper thread share.
+#[derive(Default)]
+struct Tokens {
+    state: Mutex<Free>,
+    freed: Condvar,
+}
+
+#[derive(Default)]
+struct Free {
+    /// Tokens no worker is running on.
+    free: Vec<Token>,
+    /// Workers waiting for one.
+    wanting: usize,
+}
+
+impl Tokens {
+    fn locked(&self) -> MutexGuard<'_, Free> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A worker is done with `token`, or the jobserver gave one: a worker
+    /// still without one has it, else a jobserver's goes back to the
+    /// jobserver at once.
+    fn give(&self, token: Token) {
+        let mut state = self.locked();
+        if state.free.len() >= state.wanting && matches!(token, Token::Given { .. }) {
+            drop(state);
+            drop(token);
+            return;
+        }
+        state.free.push(token);
+        drop(state);
+        self.freed.notify_all();
+    }
 }
 
 /// A jobserver joined: the process's implicit token and the jobserver's.
+/// A token is asked of the jobserver when a worker waits for one (by a
+/// helper thread, the crate's way to wait for a pipe and for the implicit
+/// token's release at once); the helper installs a `SIGUSR1` handler that
+/// does nothing, with which it interrupts its own read when it ends.
 pub struct Throttle {
-    /// The implicit token is held.
-    implicit: AtomicBool,
-    read: File,
-    write: File,
-}
-
-/// What a hold gives back when it ends.
-enum Kind {
-    Implicit,
-    /// The byte read, which is what is written back.
-    Token(u8),
-    /// The jobserver failed to give one (it was closed): the work went on.
-    None,
-}
-
-/// What a look at the jobserver found.
-enum Look {
-    Token(u8),
-    Empty,
-    /// The other end is closed.
-    Gone,
+    tokens: Arc<Tokens>,
+    helper: Mutex<HelperThread>,
 }
 
 /// The right to run one worker. Dropping it gives the token back.
 pub struct Hold {
-    throttle: Arc<Throttle>,
-    kind: Kind,
+    tokens: Arc<Tokens>,
+    token: Option<Token>,
 }
 
 impl Throttle {
-    /// Wait for the right to run one worker: the implicit token when it is
-    /// free, else one of the jobserver's, whichever comes first. A
-    /// jobserver that cannot give one (its other end is gone) does not stop
-    /// the work.
+    /// The budget `client`'s jobserver gives, with the process's implicit
+    /// token to start.
+    pub fn new(client: Client) -> std::io::Result<Throttle> {
+        let tokens = Arc::new(Tokens::default());
+        tokens.locked().free.push(Token::Implicit);
+        let arrived = tokens.clone();
+        let helper = client.into_helper_thread(move |acquired| {
+            let token = acquired.map_or(Token::Unbudgeted, |_acquired| Token::Given { _acquired });
+            arrived.give(token);
+        })?;
+        Ok(Throttle {
+            tokens,
+            helper: Mutex::new(helper),
+        })
+    }
+
+    /// Wait for the right to run one worker: a token no worker runs on,
+    /// else one asked of the jobserver.
     pub fn hold(self: &Arc<Self>) -> Hold {
-        let kind = loop {
-            if self.implicit_free() {
-                break Kind::Implicit;
-            }
-            match self.look() {
-                Look::Token(byte) => break Kind::Token(byte),
-                Look::Gone => break Kind::None,
-                Look::Empty => std::thread::sleep(LOOK),
+        let mut state = self.tokens.locked();
+        if let Some(token) = state.free.pop() {
+            return self.held(token);
+        }
+        state.wanting += 1;
+        self.helper
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .request_token();
+        let mut state = loop {
+            state = self
+                .tokens
+                .freed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+            if !state.free.is_empty() {
+                break state;
             }
         };
+        state.wanting -= 1;
+        let token = state.free.pop().unwrap_or(Token::Unbudgeted);
+        drop(state);
+        self.held(token)
+    }
+
+    fn held(&self, token: Token) -> Hold {
         Hold {
-            throttle: self.clone(),
-            kind,
+            tokens: self.tokens.clone(),
+            token: Some(token),
         }
-    }
-
-    /// Take the implicit token if it is free.
-    fn implicit_free(&self) -> bool {
-        self.implicit
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-    }
-
-    /// Read a byte if the jobserver has one.
-    fn look(&self) -> Look {
-        let mut byte = [0u8; 1];
-        loop {
-            return match (&self.read).read(&mut byte) {
-                Ok(1) => Look::Token(byte[0]),
-                Ok(_) => Look::Gone,
-                Err(e) if e.kind() == ErrorKind::WouldBlock => Look::Empty,
-                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                Err(_) => Look::Gone,
-            };
-        }
-    }
-
-    fn give(&self, byte: u8) {
-        let _ = (&self.write).write_all(&[byte]);
     }
 }
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        match self.kind {
-            Kind::Implicit => self.throttle.implicit.store(false, Ordering::Release),
-            Kind::Token(byte) => self.throttle.give(byte),
-            Kind::None => {}
+        if let Some(token) = self.token.take() {
+            self.tokens.give(token);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Auth, named, parse};
-    use std::path::PathBuf;
-
-    #[test]
-    fn test_the_last_jobserver_the_flags_name_is_the_one() {
-        assert_eq!(
-            named("w --jobserver-auth=3,4 -j8 --jobserver-auth=5,6"),
-            Some("5,6")
-        );
-        assert_eq!(named("--jobserver-fds=7,8"), Some("7,8"));
-        assert_eq!(named("w -j8"), None);
-    }
-
-    #[test]
-    fn test_descriptors_and_fifos_are_parsed_and_closed_ones_refused() {
-        assert_eq!(parse("3,4"), Ok(Auth::Fds(3, 4)));
-        assert_eq!(
-            parse("fifo:/tmp/x"),
-            Ok(Auth::Fifo(PathBuf::from("/tmp/x")))
-        );
-        assert!(parse("-2,-2").is_err());
-        assert!(parse("3").is_err());
-        assert!(parse("a,b").is_err());
     }
 }

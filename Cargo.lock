@@ -529,7 +529,6 @@ dependencies = [
  "cherenkov-mutation",
  "cherenkov-run-ports",
  "jobserver",
- "rustix",
 ]
 
 [[package]]

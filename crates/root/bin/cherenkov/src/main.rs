@@ -274,6 +274,9 @@ fn parse() -> Result<(Cli, ExitStatuses), clap::Error> {
 }
 
 fn main() -> ExitCode {
+    // First, before the process opens a file of its own: the jobserver it was
+    // started under is joined from the descriptors its parent passed.
+    run::join_jobserver();
     let catalog = match catalog() {
         Ok(catalog) => Arc::new(catalog),
         Err(e) => {
