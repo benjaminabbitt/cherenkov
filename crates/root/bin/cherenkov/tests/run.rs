@@ -187,10 +187,30 @@ fn test_run_gives_the_go_fixture_s_hand_labelled_verdicts_as_json_lines() {
 }
 
 #[test]
-fn test_run_without_a_go_or_cargo_project_fails_with_message() {
+fn test_run_of_a_language_with_no_executor_decides_each_mutant_unsupported_for_it() {
     let out = Command::new(env!("CARGO_BIN_EXE_cherenkov"))
         .args(["run", fixtures().join("python").to_str().unwrap()])
-        .args(["--format", "text"])
+        .args(["--format", "json", "--ephemeral"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let decided = decided(&out.stdout);
+    assert_eq!(decided.len(), 12, "every planned mutant is decided");
+    for mutant in decided {
+        assert_eq!(mutant["verdict"], "unsupported", "{mutant}");
+        assert_eq!(mutant["reason_code"], "no-executor", "{mutant}");
+    }
+}
+
+#[test]
+fn test_run_of_a_directory_with_no_mutants_and_no_project_file_is_refused_with_a_message() {
+    let empty = test_dir::TestDir::new("cherenkov-run-empty");
+    let out = Command::new(env!("CARGO_BIN_EXE_cherenkov"))
+        .args(["run", empty.to_str().unwrap(), "--format", "text"])
         .output()
         .unwrap();
     assert_eq!(

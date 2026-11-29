@@ -15,8 +15,8 @@ use cherenkov_exec_dap::isa::Isa;
 use cherenkov_exec_dap::libtest::list_tests;
 use cherenkov_exec_dap::progress::Compiling;
 use cherenkov_exec_dap::reason::Reason;
-use cherenkov_exec_dap::routing::NotRun;
 use cherenkov_exec_dap::routing::OnlyJudged;
+use cherenkov_exec_dap::routing::{NoExecutor, NotRun};
 use cherenkov_exec_dap::toolchain::{
     Package, TestProgram, build_go_test_binary, build_rust_test_programs_of,
     build_rust_test_programs_with, cargo_test_env, cargo_workspace, cargo_workspace_prefix,
@@ -27,20 +27,22 @@ use cherenkov_exec_dap::viability::{self, RustcRejects};
 use cherenkov_jobserver::{Throttle, Throttled};
 use cherenkov_mutation::diff::AddedLines;
 use cherenkov_mutation::id::MutantId;
-use cherenkov_mutation::operator_set::OperatorSet;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_mutation::types::DefaultFacts;
 use cherenkov_run_application::host::Readers;
 use cherenkov_run_application::layer::{Settings, Workers};
 use cherenkov_run_application::verdicts::VerdictFile;
 use cherenkov_run_application::workers::SESSIONS_PER_WORKER;
+use cherenkov_run_domain::OperatorSet as LanguageSet;
 use cherenkov_run_ports::executor::{ExecError, MutantExecutor};
 use cherenkov_syntax::TreeSitterSyntax;
 
 use crate::changed_tests::{ChangedTest, changed_tests, libtest_names};
 use crate::checkout::{Snapshot, written_since};
+use crate::languages::{LanguagePlan, plan_by_language};
+use crate::parts::{Part, combined};
 use crate::phases::Phases;
-use crate::selection::{Selection, plan_selected};
+use crate::selection::Selection;
 use crate::test_scope::{Scope, records_changed_tests_only};
 use crate::unrun;
 use cherenkov_cli::error::CliError;
@@ -110,7 +112,8 @@ fn repository_prefix(root: &Path) -> PathBuf {
 struct Asked<'a> {
     root: &'a Path,
     tools: &'a Tools,
-    sets: &'a [OperatorSet],
+    /// What `run.started` names: each planned language's operator sets.
+    languages: &'a [LanguageSet],
     tests: &'a [String],
     format: Format,
     say: &'a Say,
@@ -125,27 +128,26 @@ pub fn run(
     say: &Say,
 ) -> Result<(), CliError> {
     let root = dir.canonicalize().map_err(|e| unreadable(dir, &e))?;
-    let lang = if root.join("go.mod").is_file() {
-        "go"
-    } else if root.join("Cargo.toml").is_file() {
-        "rust"
-    } else {
-        return Err(CliError::NoProject {
-            dir: dir.display().to_string(),
-        });
-    };
-    let sets = crate::operator_sets_for(operators, lang)?;
-    // Under JSON, run.started names the set.
-    say.say(&Notice::Operators {
-        label: crate::set_names(&sets),
-    });
+    let planned = planned_languages(&root, dir, tools, operators)?;
+    let label = crate::default_label(
+        &planned
+            .iter()
+            .map(|p| (p.language.clone(), crate::set_names(&p.sets)))
+            .collect::<Vec<_>>(),
+    );
+    let languages: Vec<LanguageSet> = planned
+        .iter()
+        .flat_map(|p| crate::language_sets([p.language.as_str()], &p.sets))
+        .collect();
+    // Under JSON, run.started names the sets.
+    say.say(&Notice::Operators { label });
     // A run killed with SIGKILL could not remove its scratch space.
     cherenkov_exec_dap::support_lib::sweep_stale_scratch();
     say_skipped_tests(say, &tools.selection.skip_tests);
     let asked = Asked {
         root: &root,
         tools,
-        sets: &sets,
+        languages: &languages,
         tests,
         format,
         say,
@@ -155,13 +157,81 @@ pub fn run(
         .map(|path| crate::store::lock(&path))
         .transpose()?;
     let before = Snapshot::take(&root);
-    let result = if lang == "go" {
-        run_go(&asked)
-    } else {
-        run_rust(&asked)
-    };
+    let result = run_languages(&asked, planned);
     say_checkout_writes(say, &root, before.as_ref());
     result
+}
+
+/// The languages `root` has mutants of, as `plan` finds them. A directory
+/// the selection leaves no mutant of in any language is the run of the
+/// language its root file names (an empty run), or refused when it has none.
+fn planned_languages(
+    root: &Path,
+    dir: &Path,
+    tools: &Tools,
+    operators: Option<&str>,
+) -> Result<Vec<LanguagePlan>, CliError> {
+    let syntax = TreeSitterSyntax::builtin()
+        .map_err(|e| CliError::syntax(&e))?
+        .with_skip_calls(tools.selection.skip_calls.clone());
+    let profiles = crate::with_excludes(syntax.profiles(), &tools.selection.exclude_globs);
+    let mut all = plan_by_language(root, &syntax, &profiles, operators, &tools.selection)?;
+    if all.iter().any(LanguagePlan::found) {
+        all.retain(LanguagePlan::found);
+        return Ok(all);
+    }
+    let own = if root.join("go.mod").is_file() {
+        "go"
+    } else if root.join("Cargo.toml").is_file() {
+        "rust"
+    } else {
+        return Err(CliError::NoProject {
+            dir: dir.display().to_string(),
+        });
+    };
+    all.retain(|p| p.language == own);
+    Ok(all)
+}
+
+/// Run every language of `planned` on one run: each language's programs
+/// judge its own mutants. A language with plans and nothing to run them
+/// (no root file of its toolchain, or no toolchain) has its mutants decided
+/// unsupported.
+fn run_languages(asked: &Asked, planned: Vec<LanguagePlan>) -> Result<(), CliError> {
+    let budget = jobserver_budget(asked.say);
+    let mut runnable = Vec::new();
+    let mut unrunnable = Vec::new();
+    for language in planned {
+        let plans = language.project.plans;
+        match (language.language.as_str(), asked.root) {
+            ("go", root) if root.join("go.mod").is_file() => {
+                runnable.extend(go_part(asked, plans, &budget)?);
+            }
+            ("rust", root) if root.join("Cargo.toml").is_file() => {
+                runnable.push(rust_part(asked, plans, &budget)?);
+            }
+            (other, _) => unrunnable.extend(no_executor_part(asked, other, plans)?),
+        }
+    }
+    runnable.extend(unrunnable);
+    let jobs = asked
+        .tools
+        .jobs
+        .unwrap_or_else(|| default_jobs(asked.say, &runnable));
+    let plans: Vec<MutantPlan> = runnable.iter().flat_map(|p| p.plans.clone()).collect();
+    let own: Vec<MutantPlan> = runnable.iter().flat_map(|p| p.own.clone()).collect();
+    on_run_layer(asked, &plans, &own, combined(&runnable, jobs))
+}
+
+/// The workers `--jobs` did not name: a run with Rust programs is sized by
+/// the machine; any other (Go alone, or nothing to run) is one worker, as
+/// a debugger session of its own for each is not free.
+fn default_jobs(say: &Say, parts: &[Part]) -> usize {
+    if parts.iter().all(|p| p.language != "rust") {
+        return 1;
+    }
+    let programs: Vec<TestProgram> = parts.iter().flat_map(|p| p.programs.clone()).collect();
+    machine_jobs(say, &programs)
 }
 
 /// Say which files the run created or changed in the checkout, when any.
@@ -222,13 +292,18 @@ fn toolchain(e: ExecError) -> CliError {
     CliError::toolchain(&e)
 }
 
-fn run_go(asked: &Asked) -> Result<(), CliError> {
+/// The Go package's test program, judging `plans` (narrowed to the diff when
+/// one was given). None when no mutant is left of it: nothing is built.
+fn go_part(
+    asked: &Asked,
+    plans: Vec<MutantPlan>,
+    budget: &Option<Arc<Throttle>>,
+) -> Result<Option<Part>, CliError> {
     let (root, tools) = (asked.root, asked.tools);
-    let plans = narrowed(
-        plan_language(root, "go", asked.sets, &tools.selection)?,
-        asked,
-    )?;
-    let jobs = tools.jobs.unwrap_or(1);
+    let plans = narrowed(plans, asked)?;
+    if plans.is_empty() {
+        return Ok(None);
+    }
     let dlv = find_tool(tools.dlv.as_deref(), "dlv")?;
     let go = find_tool(tools.go.as_deref(), "go")?;
     // The toolchain writes the test binary into a scratch directory outside
@@ -236,25 +311,68 @@ fn run_go(asked: &Asked) -> Result<(), CliError> {
     let path = std::env::temp_dir().join(format!("cherenkov-run-{}", std::process::id()));
     let scratch = GoScratch::create(path.clone()).map_err(|e| unreadable(&path, &e))?;
     let binary = scratch.0.join("pkg.test");
-    build_go_test_binary(&go, root, &binary)
-        .map_err(toolchain)
-        .and_then(|()| {
-            let config = DelveConfig {
-                dlv,
-                test_binary: binary,
-                test_args: go_test_args(asked.tests, &tools.selection.skip_tests),
-            };
-            let executor: Box<dyn MutantExecutor + Send> =
-                Box::new(DelveExecutor::new(config, Isa::amd64()));
-            // One Delve session: its server's port is fixed per run.
-            on_run_layer(
-                asked,
-                "go",
-                &plans,
-                &plans,
-                workers_of(vec![vec![executor]], jobs),
-            )
-        })
+    build_go_test_binary(&go, root, &binary).map_err(toolchain)?;
+    let config = DelveConfig {
+        dlv,
+        test_binary: binary.clone(),
+        test_args: go_test_args(asked.tests, &tools.selection.skip_tests),
+    };
+    let budget = budget.clone();
+    // Each worker has a Delve session of its own: its server listens on a
+    // port Delve picks.
+    let make = move || {
+        let executor = DelveExecutor::new(config.clone(), Isa::amd64());
+        vec![throttled(executor, &budget)]
+    };
+    let program = TestProgram {
+        binary,
+        package_dir: root.to_path_buf(),
+        env: Vec::new(),
+    };
+    Ok(Some(Part {
+        language: "go".to_string(),
+        own: plans.clone(),
+        plans,
+        programs: vec![program],
+        count: 1,
+        make: Box::new(make),
+        _scratch: Some(Box::new(scratch)),
+    }))
+}
+
+/// `executor`, holding a token of the jobserver the run works under while it
+/// works, when there is one.
+fn throttled<E: MutantExecutor + Send + 'static>(
+    executor: E,
+    budget: &Option<Arc<Throttle>>,
+) -> Box<dyn MutantExecutor + Send> {
+    match budget {
+        Some(throttle) => Box::new(Throttled::new(executor, throttle.clone())),
+        None => Box::new(executor),
+    }
+}
+
+/// The program of a language nothing can run: it decides each of `plans`
+/// (narrowed to the diff) unsupported for having no executor.
+fn no_executor_part(
+    asked: &Asked,
+    language: &str,
+    plans: Vec<MutantPlan>,
+) -> Result<Option<Part>, CliError> {
+    let plans = narrowed(plans, asked)?;
+    if plans.is_empty() {
+        return Ok(None);
+    }
+    let named = language.to_string();
+    Ok(Some(Part {
+        language: language.to_string(),
+        own: plans.clone(),
+        plans,
+        programs: Vec::new(),
+        count: 1,
+        make: Box::new(move || vec![Box::new(NoExecutor::new(&named)) as Box<_>]),
+        _scratch: None,
+    }))
 }
 
 /// The Go run's scratch directory. Removed when the run ends, however it
@@ -275,7 +393,12 @@ impl Drop for GoScratch {
     }
 }
 
-fn run_rust(asked: &Asked) -> Result<(), CliError> {
+/// The Rust workspace's test programs, judging `plans`.
+fn rust_part(
+    asked: &Asked,
+    plans: Vec<MutantPlan>,
+    budget: &Option<Arc<Throttle>>,
+) -> Result<Part, CliError> {
     let (root, tools) = (asked.root, asked.tools);
     let gdb = find_tool(tools.gdb.as_deref(), "gdb")?;
     let cargo = find_tool(tools.cargo.as_deref(), "cargo")?;
@@ -289,7 +412,7 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
     let canonical = root.canonicalize().map_err(|e| unreadable(root, &e))?;
     let packages = workspace_packages(&cargo, root).map_err(toolchain)?;
     let split = unrun::split(
-        plan_language(root, "rust", asked.sets, &tools.selection)?,
+        plans,
         &code,
         &canonical,
         &packages,
@@ -335,12 +458,12 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
         .iter()
         .map(|program| routed(asked, &cargo, &packages, &scope, program))
         .collect();
-    let budget = jobserver_budget(asked.say);
+    let budget = budget.clone();
+    let each = programs.clone();
     // One executor per test program for each worker; every worker has its
     // own GDB sessions. A program judges the mutants routed to it.
-    let set = || -> Vec<Box<dyn MutantExecutor + Send>> {
-        programs
-            .iter()
+    let make = move || -> Vec<Box<dyn MutantExecutor + Send>> {
+        each.iter()
             .cloned()
             .zip(&routed)
             .map(|(program, routed)| {
@@ -370,24 +493,27 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
                 let judging = OnlyJudged::new(executor, routed.judged.clone())
                     .with_changed(routed.only_changed.clone(), routed.changed.clone());
                 let executor = NotRun::new(judging, reasons.clone());
-                match &budget {
-                    Some(throttle) => Box::new(Throttled::new(executor, throttle.clone())),
-                    None => Box::new(executor) as Box<dyn MutantExecutor + Send>,
-                }
+                throttled(executor, &budget)
             })
             .collect()
     };
-    let jobs = tools
-        .jobs
-        .unwrap_or_else(|| machine_jobs(asked.say, &programs));
-    let sets = (0..jobs.max(1)).map(|_| set()).collect();
     let plans = [plans, unrun_plans].concat();
-    on_run_layer(asked, "rust", &plans, &own, workers_of(sets, jobs))
+    let count = programs.len();
+    Ok(Part {
+        language: "rust".to_string(),
+        plans,
+        own,
+        programs,
+        count,
+        make: Box::new(make),
+        _scratch: None,
+    })
 }
 
 /// What one test program is given: the mutants it judges, those among them
 /// that only the changed tests judge, those tests by libtest name, and the
 /// arguments it runs with.
+#[derive(Clone)]
 struct Routed {
     judged: Arc<BTreeSet<MutantId>>,
     only_changed: Arc<BTreeSet<MutantId>>,
@@ -557,23 +683,17 @@ fn viability_summary(checked: usize, found: &viability::Checked) -> Notice {
     }
 }
 
-/// The run layer's workers over `sets`, `jobs` programs prepared at once.
-fn workers_of(sets: Vec<Vec<Box<dyn MutantExecutor + Send>>>, jobs: usize) -> Workers {
-    Workers::new(sets, jobs)
-}
-
 /// Run `plans` on the run layer with `workers`, printing its events as
 /// they are recorded.
 fn on_run_layer(
     asked: &Asked,
-    lang: &str,
     plans: &[MutantPlan],
     own: &[MutantPlan],
     workers: Workers,
 ) -> Result<(), CliError> {
     let settings = Settings {
         root: asked.root.display().to_string(),
-        operators: crate::language_sets([lang], asked.sets),
+        operators: asked.languages.to_vec(),
         jobs: workers.jobs,
     };
     let log = match &asked.tools.deficiency_log {
@@ -680,22 +800,6 @@ fn default_facts(
         }
     }
     Ok(facts)
-}
-
-fn plan_language(
-    root: &Path,
-    lang: &str,
-    sets: &[OperatorSet],
-    selection: &Selection,
-) -> Result<Vec<MutantPlan>, CliError> {
-    let syntax = TreeSitterSyntax::builtin()
-        .map_err(|e| CliError::syntax(&e))?
-        .with_skip_calls(selection.skip_calls.clone());
-    let profiles: Vec<_> = crate::with_excludes(syntax.profiles(), &selection.exclude_globs)
-        .into_iter()
-        .filter(|p| p.lang.as_str() == lang)
-        .collect();
-    Ok(plan_selected(root, &syntax, &profiles, sets, selection)?.plans)
 }
 
 /// What joining the make jobserver the environment names came to.
@@ -928,7 +1032,7 @@ mod tests {
         let asked = Asked {
             root: Path::new("/w"),
             tools: &tools,
-            sets: &[],
+            languages: &[],
             tests: &[],
             format: Format::Text,
             say: &say,

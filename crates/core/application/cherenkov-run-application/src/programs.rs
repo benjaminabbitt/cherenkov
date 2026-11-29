@@ -75,13 +75,13 @@ pub fn report(
 /// What the program says of every plan: what it recorded of the plans it
 /// judges, in order (every test where it recorded nothing), and that the
 /// others are not called. None for a program that judges every plan and
-/// recorded nothing.
+/// recorded nothing (it has nothing to route).
 fn routed(
     plans: &[MutantPlan],
     judges: &Judges,
     recorded: Option<Vec<core::Driven>>,
 ) -> Option<Drives> {
-    if *judges == Judges::Every {
+    if plans.iter().all(|plan| judges.judges(&plan.id)) {
         return recorded.map(|driven| drives(plans, &driven));
     }
     let mut recorded = recorded.map(Vec::into_iter);

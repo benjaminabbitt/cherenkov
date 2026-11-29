@@ -15,7 +15,9 @@ mod catalog_test;
 mod changed_tests;
 mod checkout;
 mod config;
+mod languages;
 mod names;
+mod parts;
 mod phases;
 mod run;
 #[cfg(test)]
@@ -48,7 +50,8 @@ use cli_support::{
     usage_exit,
 };
 
-use crate::selection::{SelectArgs, Selection, plan_selected};
+use crate::languages::plan_by_language;
+use crate::selection::{SelectArgs, Selection};
 use cherenkov_cli::error::CliError;
 use cherenkov_cli::notice::{Notice, Say};
 use cherenkov_cli::output::Listed;
@@ -603,31 +606,29 @@ fn plan_with(
     operators: Option<&str>,
     selection: &Selection,
 ) -> Result<Planned, CliError> {
-    if let Some(spec) = operators {
-        let sets = operator_sets(spec)?;
-        let project = plan_selected(dir, syntax, profiles, &sets, selection)?;
-        let label = set_names(&sets);
-        let languages = language_sets(project.diagnostics.keys().map(|l| l.as_str()), &sets);
-        return Ok((project, sets, label, languages));
-    }
+    let by_language = plan_by_language(dir, syntax, profiles, operators, selection)?;
     let mut project = ProjectPlan::default();
     let mut used: Vec<(String, String)> = Vec::new();
     let mut languages: Vec<LanguageSet> = Vec::new();
-    for profile in profiles {
-        let lang = profile.lang.as_str();
-        let sets = operator_sets_for(None, lang)?;
-        let part = plan_selected(dir, syntax, std::slice::from_ref(profile), &sets, selection)?;
-        if !part.diagnostics.is_empty() {
-            used.push((lang.to_string(), set_names(&sets)));
-            languages.extend(language_sets([lang], &sets));
+    for part in by_language {
+        if !part.project.diagnostics.is_empty() {
+            used.push((part.language.clone(), set_names(&part.sets)));
+            languages.extend(language_sets([part.language.as_str()], &part.sets));
         }
-        project.plans.extend(part.plans);
-        project.diagnostics.extend(part.diagnostics);
-        project.problems.extend(part.problems);
-        project.provenance.extend(part.provenance);
+        project.plans.extend(part.project.plans);
+        project.diagnostics.extend(part.project.diagnostics);
+        project.problems.extend(part.project.problems);
+        project.provenance.extend(part.project.provenance);
     }
     project.plans.sort_by(|a, b| a.file.cmp(&b.file));
-    Ok((project, Vec::new(), default_label(&used), languages))
+    match operators {
+        Some(spec) => {
+            let sets = operator_sets(spec)?;
+            let label = set_names(&sets);
+            Ok((project, sets, label, languages))
+        }
+        None => Ok((project, Vec::new(), default_label(&used), languages)),
+    }
 }
 
 /// A planned project, the sets used when one list was asked for, the label
@@ -635,7 +636,7 @@ fn plan_with(
 type Planned = (ProjectPlan, Vec<OperatorSet>, String, Vec<LanguageSet>);
 
 /// The default sets in use, named by language unless one set serves all.
-fn default_label(used: &[(String, String)]) -> String {
+pub(crate) fn default_label(used: &[(String, String)]) -> String {
     let mut sets: Vec<&str> = used.iter().map(|(_, set)| set.as_str()).collect();
     sets.dedup();
     if sets.len() == 1 {

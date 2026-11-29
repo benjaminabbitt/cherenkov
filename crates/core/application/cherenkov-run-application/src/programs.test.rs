@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cherenkov_mutation::execution::{RawOutcome, Tier};
@@ -149,4 +151,41 @@ fn test_a_failed_baselines_output_tail_is_in_the_fact_and_a_passed_ones_is_not()
         report(preparation(None), &plans(), &Judges::Every).baseline_output_tail,
         None
     );
+}
+
+fn silent_recording() -> Recording {
+    Recording {
+        tests: None,
+        selection: Picked::EveryTest {
+            why: Report::new("no-recording"),
+        },
+        driven: None,
+    }
+}
+
+#[test]
+fn test_a_program_judging_every_planned_mutant_records_nothing_more_than_it_found() {
+    let plans = plans();
+    let all = Judges::Only(Arc::new(plans.iter().map(|p| p.id.clone()).collect()));
+    let fact = report(preparation(Some(silent_recording())), &plans, &all);
+    assert_eq!(fact.drives, None, "it could not tell, and it judges all");
+}
+
+#[test]
+fn test_a_program_that_cannot_record_still_says_which_mutants_it_does_not_judge() {
+    let plans = plans();
+    let first = Judges::Only(Arc::new(BTreeSet::from([plans[0].id.clone()])));
+    let fact = report(preparation(Some(silent_recording())), &plans, &first);
+    let kinds: Vec<_> = fact
+        .drives
+        .unwrap()
+        .drives
+        .into_iter()
+        .map(|d| match d.driven.unwrap().kind {
+            DrivenKind::NotCalled(_) => "not-called",
+            DrivenKind::Every(_) => "every",
+            DrivenKind::Tests(_) => "tests",
+        })
+        .collect();
+    assert_eq!(kinds, ["every", "not-called"]);
 }
