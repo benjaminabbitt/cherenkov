@@ -1,0 +1,66 @@
+# A version tag, pushed by the owner, builds `cherenkov` and `cherenkov-purge`
+# (the `purge` feature) and attaches them, with checksums.txt, to the GitHub
+# release. The build is .goreleaser.yaml's (see RELEASING.md); this file only
+# installs tools, checks the tag against the crate version and calls it.
+#
+# Every action is pinned to a commit, its release in the comment.
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+  # Builds the same artifacts without publishing, to check this workflow.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  PROTOC_VERSION: "21.12"
+  RUST_TOOLCHAIN: "1.96"
+  GORELEASER_VERSION: "v2.16.0"
+  ZIG_VERSION: "0.15.2"
+  CARGO_ZIGBUILD_VERSION: "0.24.1"
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-24.04
+    permissions:
+      # Creates the release and uploads its assets.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Toolchain (Cargo.toml rust-version) and release targets
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target x86_64-unknown-linux-musl --no-self-update && rustup default "$RUST_TOOLCHAIN"
+      - name: The tag is the crate's version
+        if: github.ref_type == 'tag'
+        run: scripts/check-release-tag.sh "$GITHUB_REF_NAME"
+      - uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        with:
+          version: ${{ env.PROTOC_VERSION }}
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      # zig is cargo-zigbuild's C compiler for the musl target (sqlite and the
+      # tree-sitter grammars compile C).
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
+        with:
+          tool: cargo-zigbuild@${{ env.CARGO_ZIGBUILD_VERSION }}
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser
+          version: ${{ env.GORELEASER_VERSION }}
+          # A tag publishes; a manual run is a snapshot that publishes nothing.
+          args: ${{ github.ref_type == 'tag' && 'release --clean --parallelism 1' || 'release --snapshot --clean --skip=publish --parallelism 1' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Checksums
+        if: github.ref_type != 'tag'
+        run: cat dist/checksums.txt

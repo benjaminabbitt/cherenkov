@@ -268,3 +268,8 @@ cm-differential *args:
 docs:
     cargo build -q -p cherenkov
     python3 -I scripts/gen-operator-docs.py docs/mutation-operators.md docs/operator-sets.md docs/rust-operator-evaluation.md
+
+# The release build without publishing (see RELEASING.md): both flavours, static
+# linux x86-64, into dist/. Needs goreleaser, zig, cargo-zigbuild and protoc.
+release-snapshot:
+    goreleaser release --snapshot --clean --skip=publish --parallelism 1
