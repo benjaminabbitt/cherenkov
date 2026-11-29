@@ -122,7 +122,7 @@ fn run(
 ) -> Result<(), Failed> {
     let mut failed = None;
     let first = std::mem::take(&mut sets[0]);
-    sets[0] = prepare(plans, first, jobs, &mut |p| match p {
+    sets[0] = prepare(plans, first, &[], jobs, &mut |p| match p {
         Ok(preparation) => told.prepared.push(preparation),
         Err(f) => failed = Some(f),
     });
@@ -599,7 +599,7 @@ fn test_a_failed_run_cancels_the_program_still_preparing_and_it_closes_its_sessi
             Box::new(Broken),
             Box::new(HangsUntilCancelled { gate: g, closed: c }),
         ];
-        let kept = prepare(&plans(), set, 2, &mut |_| {});
+        let kept = prepare(&plans(), set, &[], 2, &mut |_| {});
         let _ = told.send(kept.len());
     });
     let kept = done
@@ -621,7 +621,7 @@ fn test_a_run_that_prepares_every_program_cancels_none() {
         .iter()
         .map(|g| Box::new(PassesAtOnce(g.clone())) as Box<dyn MutantExecutor + Send>)
         .collect();
-    prepare(&plans(), set, 2, &mut |_| {});
+    prepare(&plans(), set, &[], 2, &mut |_| {});
     assert_eq!(gates.iter().map(|g| g.cancels()).sum::<usize>(), 0);
 }
 
@@ -657,7 +657,7 @@ fn test_a_failed_run_does_not_cancel_a_program_that_already_finished() {
         }),
     ];
     let mut told = Vec::new();
-    prepare(&plans(), set, 3, &mut |p| told.push(p.is_ok()));
+    prepare(&plans(), set, &[], 3, &mut |p| told.push(p.is_ok()));
     assert_eq!(done.cancels(), 0);
     assert_eq!(hung.cancels(), 1);
 }
@@ -719,7 +719,7 @@ fn test_a_failed_run_closes_every_program_exactly_once() {
         Box::new(Counts(closes[0].clone())),
         Box::new(Counts(closes[1].clone())),
     ];
-    prepare(&plans(), set, 1, &mut |_| {});
+    prepare(&plans(), set, &[], 1, &mut |_| {});
     for c in &closes {
         assert_eq!(c.load(std::sync::atomic::Ordering::SeqCst), 1);
     }

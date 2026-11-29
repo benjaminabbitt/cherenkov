@@ -28,3 +28,4 @@ cherenkov-run-application-exit-disagrees = the run's exit status says it passed 
 cherenkov-run-application-baseline-failed = not recorded: the baseline did not pass
 cherenkov-run-application-resumed = a later run of the same plan was resumed
 cherenkov-run-application-plan-changed = the plan changed
+cherenkov-run-application-judges-mismatch = the workers hold { $programs } test programs, and judges were given for { $judges }

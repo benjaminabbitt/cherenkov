@@ -35,10 +35,7 @@ impl MutantExecutor for Quick {
 
 fn quick() -> Workers {
     let executor: Box<dyn MutantExecutor + Send> = Box::new(Quick);
-    Workers {
-        sets: vec![vec![executor]],
-        jobs: 1,
-    }
+    Workers::new(vec![vec![executor]], 1)
 }
 
 /// A run of `n` mutants, finished, in the store file at `path`.

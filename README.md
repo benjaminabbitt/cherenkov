@@ -164,7 +164,7 @@ Language status:
 |---|---|---|
 | Rust | GDB (14 or later) | The mature path: `plan` and `run`, fidelity-checked |
 | Go | Delve | `plan` and `run`; earlier prototype |
-| Python | debugpy | Profile only, for `plan`; `run` is not implemented |
+| Python | debugpy | Profile only, for `plan`; `run` decides its mutants `unsupported` (`no-executor`) |
 
 ## Quick start
 
@@ -268,6 +268,24 @@ Development recipes (`justfile`):
   `just check`)
 - `just plan <dir>`: list planned mutants for a directory
 
+### Languages in one run
+
+`cherenkov run DIR` plans every language in DIR (after `-f` and `-e`) the way
+`plan` does, and runs them as one run: one run id, one `run.started` naming
+each language's operator sets, one `run.finished` and one verdict file. A
+language the selection leaves no mutant of is not in the run, and needs no
+tool (`-f 'crates/**/*.rs'` in a directory with `go.mod` and `Cargo.toml` runs
+Rust alone). Go's mutants run under Delve in the package at the root, Rust's
+under GDB in the workspace; each mutant runs only in the test programs of its
+own language (a program that does not judge a mutant records it as not called,
+on the run's stream, so a resumed run keeps the routing). Go's programs come
+before Rust's in the run, in the order of the languages' names. A language
+with mutants and nothing to run them (Python, or Go or Rust in a directory
+with no root `go.mod` or `Cargo.toml`) has each mutant decided `unsupported`
+with the reason code `no-executor`; none is dropped. `--test` and `--skip-test`
+apply to every language, and a baseline that fails in any language fails the
+run.
+
 ### Concurrency
 
 Concurrency is the workers': a run has `--jobs` workers (default: as many as
@@ -280,7 +298,7 @@ runs a program (the process's own token for one worker, the jobserver's for
 the rest), so any number of runs and a hook under one jobserver run no more
 workers at once than it allows. A run says which applied: the `workers`
 notice for the machine's size, and `workers share a make jobserver` for a
-jobserver. Without one, nothing is bound but `--jobs`. The protocol is the `jobserver` crate's, behind
+jobserver. Without one, nothing is bound but `--jobs`. `--jobs` parallelises Go's Delve sessions too (each worker has one of its own); a Go project whose tests are flaky when run in parallel (shared files or ports) is to fix that, or to run with `--jobs 1`. Without `--jobs`, a run with Rust programs is sized by the machine, and a run of Go alone is one worker. The protocol is the `jobserver` crate's, behind
 `cherenkov-jobserver` (a helper thread asks it for a token when a worker waits
 for one). The workspace's one `unsafe` is there: `inherited()` calls the
 crate's `Client::from_env_ext`, which is `unsafe` because it takes ownership

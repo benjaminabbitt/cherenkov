@@ -78,6 +78,11 @@ fn test_plan_go_fixture_matches_hand_labelled_listing() {
 }
 
 #[test]
+fn test_plan_mixed_fixture_lists_both_languages_as_the_two_fixtures_do() {
+    assert_golden("mixed");
+}
+
+#[test]
 fn test_plan_lines_start_with_sixteen_hex_digit_unique_ids() {
     let ids: Vec<String> = listing(&plan(&fixtures().join("go"), &[]))
         .into_iter()
@@ -101,9 +106,16 @@ fn test_plan_is_identical_across_runs() {
     assert_eq!(plan(&dir, &[]).stdout, plan(&dir, &[]).stdout);
 }
 
+/// The fixtures of the three languages, apart: `mixed` holds the Go and Rust
+/// fixtures again, as one directory.
+const APART: [&str; 2] = ["--exclude", "mixed/**"];
+
 #[test]
 fn test_plan_over_mixed_tree_plans_every_language_with_prefixed_paths() {
-    let all = listing(&plan(&fixtures(), &["--operators", "breadth"]));
+    let all = listing(&plan(
+        &fixtures(),
+        &[&["--operators", "breadth"], &APART[..]].concat(),
+    ));
     assert_eq!(
         all.len(),
         expected("go").len() + expected("python").len() + expected("rust").len()
@@ -121,7 +133,10 @@ fn test_plan_over_mixed_tree_plans_every_language_with_prefixed_paths() {
 
 #[test]
 fn test_plan_summary_on_stderr_reports_counts_and_unmapped_concepts() {
-    let out = plan(&fixtures(), &["--operators", "breadth"]);
+    let out = plan(
+        &fixtures(),
+        &[&["--operators", "breadth"], &APART[..]].concat(),
+    );
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.contains("python: 12 mutants"), "{stderr}");
     assert!(stderr.contains("rust: 13 mutants"), "{stderr}");
@@ -307,7 +322,10 @@ fn test_plan_missing_dir_fails_with_message() {
 
 #[test]
 fn test_plan_exclude_drops_matching_files_for_every_language() {
-    let all = listing(&plan(&fixtures(), &["--operators", "breadth"]));
+    let all = listing(&plan(
+        &fixtures(),
+        &[&["--operators", "breadth"], &APART[..]].concat(),
+    ));
     let some = listing(&plan(
         &fixtures(),
         &[
@@ -317,6 +335,8 @@ fn test_plan_exclude_drops_matching_files_for_every_language() {
             "**/calc.go",
             "--exclude",
             "python/**",
+            "--exclude",
+            "mixed/**",
         ],
     ));
     assert!(

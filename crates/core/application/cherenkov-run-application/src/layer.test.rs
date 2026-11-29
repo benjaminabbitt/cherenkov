@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -6,6 +7,7 @@ use angzarr_embedded::OnRetryable;
 use angzarr_embedded::angzarr_ports::memory::MemoryStore;
 use cherenkov_embedded_edge::RunStore;
 use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::id::MutantId;
 use cherenkov_run_domain::Verdict;
 use cherenkov_run_domain::events::run_event;
 use cherenkov_run_ports::Edge;
@@ -118,10 +120,7 @@ fn settings() -> Settings {
 fn workers(runs: &Arc<AtomicUsize>) -> Workers {
     let set =
         || -> Vec<Box<dyn MutantExecutor + Send>> { vec![Box::new(Fake { runs: runs.clone() })] };
-    Workers {
-        sets: vec![set(), set()],
-        jobs: 2,
-    }
+    Workers::new(vec![set(), set()], 2)
 }
 
 /// The mutant ids of the decisions a run recorded, with their verdicts.
@@ -204,18 +203,12 @@ fn test_a_run_of_no_mutants_finishes_at_once_and_prints_it() {
 
 #[test]
 fn test_a_run_with_no_workers_or_no_test_programs_is_refused_saying_so() {
-    let none = Workers {
-        sets: Vec::new(),
-        jobs: 1,
-    };
+    let none = Workers::new(Vec::new(), 1);
     let Err(RunLayerError::Workers { cause, .. }) = run(&plans(), Some(none)).status else {
         panic!("a run with no workers");
     };
     assert_eq!(cause, Report::of(&Reason::NoWorkers));
-    let empty = Workers {
-        sets: vec![Vec::new()],
-        jobs: 1,
-    };
+    let empty = Workers::new(vec![Vec::new()], 1);
     let Err(RunLayerError::Workers { cause, .. }) = run(&plans(), Some(empty)).status else {
         panic!("a run with no test programs");
     };
@@ -237,10 +230,7 @@ impl MutantExecutor for Broken {
 
 #[test]
 fn test_a_run_whose_workers_cannot_run_fails_saying_why() {
-    let broken = Workers {
-        sets: vec![vec![Box::new(Broken)]],
-        jobs: 1,
-    };
+    let broken = Workers::new(vec![vec![Box::new(Broken)]], 1);
     let ran = run(&plans(), Some(broken));
     let Err(RunLayerError::Workers { cause, .. }) = ran.status else {
         panic!("{:?}", ran.status);
@@ -272,10 +262,7 @@ impl MutantExecutor for Panicking {
 
 #[test]
 fn test_a_preparation_that_panics_finishes_the_run_failed_and_says_so() {
-    let panicking = Workers {
-        sets: vec![vec![Box::new(Panicking)]],
-        jobs: 1,
-    };
+    let panicking = Workers::new(vec![vec![Box::new(Panicking)]], 1);
     let ran = run(&plans(), Some(panicking));
     let Err(RunLayerError::Workers { cause, .. }) = ran.status else {
         panic!("{:?}", ran.status);
@@ -354,13 +341,13 @@ fn test_each_event_is_printed_as_it_happens_while_later_work_is_still_running() 
             decided: decided.clone(),
         })
     };
-    let workers = Workers {
-        sets: vec![
+    let workers = Workers::new(
+        vec![
             vec![set("quick"), set("slow")],
             vec![set("quick"), set("slow")],
         ],
-        jobs: 2,
-    };
+        2,
+    );
     let (to, names) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -438,10 +425,7 @@ fn test_mutants_run_on_the_workers_at_once() {
             waited_out: waited_out.clone(),
         })]
     };
-    let workers = Workers {
-        sets: vec![set(), set()],
-        jobs: 2,
-    };
+    let workers = Workers::new(vec![set(), set()], 2);
     assert_eq!(
         run(&plans(), Some(workers)).status,
         Ok(Some(RunStatus::Complete))
@@ -473,10 +457,7 @@ fn test_many_workers_decide_every_mutant_once_with_no_write_racing_on_any_stream
     let runs = Arc::new(AtomicUsize::new(0));
     let set =
         || -> Vec<Box<dyn MutantExecutor + Send>> { vec![Box::new(Fake { runs: runs.clone() })] };
-    let workers = Workers {
-        sets: (0..8).map(|_| set()).collect(),
-        jobs: 2,
-    };
+    let workers = Workers::new((0..8).map(|_| set()).collect(), 2);
     let store = crate::yielding::Yielding::default();
     let ran = run_retrying(store.clone(), strict(), &plans, Some(workers));
     assert_eq!(ran.status, Ok(Some(RunStatus::Complete)));
@@ -551,10 +532,7 @@ fn test_measure_the_fan_in_s_cost_as_the_run_s_stream_grows() {
             runs: Arc::new(AtomicUsize::new(0)),
         })]
     };
-    let workers = Workers {
-        sets: (0..8).map(|_| set()).collect(),
-        jobs: 2,
-    };
+    let workers = Workers::new((0..8).map(|_| set()).collect(), 2);
     let whole = std::time::Instant::now();
     run(&plans, Some(workers)).status.unwrap();
     eprintln!(
@@ -708,10 +686,10 @@ fn test_a_run_that_has_failed_ends_while_another_program_is_still_preparing() {
             closed: closed.clone(),
         })
     };
-    let workers = Workers {
-        sets: vec![vec![set(true), set(false)], vec![set(true), set(false)]],
-        jobs: 2,
-    };
+    let workers = Workers::new(
+        vec![vec![set(true), set(false)], vec![set(true), set(false)]],
+        2,
+    );
     let (ended, result) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
         let ran = run(&plans(), Some(workers));
@@ -777,5 +755,128 @@ async fn test_the_bus_goes_on_while_a_reader_has_not_handled_the_runs_finish() {
     assert!(
         !progress.more(&live, &run_id, false),
         "every reader caught up"
+    );
+}
+
+/// Kills every mutant it is run with, and says which program ran which
+/// function. It cannot record, so the run layer's own routing is all that
+/// keeps a mutant out of a program.
+struct Noting {
+    program: &'static str,
+    ran: Arc<std::sync::Mutex<Vec<(&'static str, String)>>>,
+}
+
+impl MutantExecutor for Noting {
+    fn run(&mut self, plan: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
+        let function = plan.function.clone().unwrap_or_default();
+        self.ran.lock().unwrap().push((self.program, function));
+        Ok(exited(101).into())
+    }
+
+    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        Ok(exited(0).into())
+    }
+
+    fn describe(&self) -> Option<String> {
+        Some(self.program.to_string())
+    }
+}
+
+/// The ids of the plans of `functions`.
+fn ids_of(plans: &[MutantPlan], function: &str) -> Arc<BTreeSet<MutantId>> {
+    Arc::new(
+        plans
+            .iter()
+            .filter(|p| p.function.as_deref() == Some(function))
+            .map(|p| p.id.clone())
+            .collect(),
+    )
+}
+
+/// What a program's preparation recorded of each mutant's function.
+fn drives_of(events: &[RunEvent], program: u32) -> Vec<(String, &'static str)> {
+    let drives = events.iter().find_map(|event| match event {
+        RunEvent::ProgramPrepared(p) if p.index == program => p.drives.clone(),
+        _ => None,
+    });
+    drives
+        .unwrap_or_default()
+        .drives
+        .into_iter()
+        .map(|d| {
+            let kind = match d.driven.map(|d| d.kind) {
+                Some(cherenkov_run_domain::DrivenKind::NotCalled(_)) => "not-called",
+                Some(cherenkov_run_domain::DrivenKind::Every(_)) => "every",
+                Some(cherenkov_run_domain::DrivenKind::Tests(_)) => "tests",
+                None => "none",
+            };
+            (d.mutant, kind)
+        })
+        .collect()
+}
+
+#[test]
+fn test_a_mutant_is_run_only_in_the_programs_that_judge_it_though_they_cannot_record() {
+    let plans = plans();
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let set = |ran: &Arc<std::sync::Mutex<Vec<(&'static str, String)>>>| -> Vec<Box<dyn MutantExecutor + Send>> {
+        ["go", "rust"]
+            .into_iter()
+            .map(|program| {
+                Box::new(Noting {
+                    program,
+                    ran: ran.clone(),
+                }) as Box<dyn MutantExecutor + Send>
+            })
+            .collect()
+    };
+    let workers = Workers::new(vec![set(&ran), set(&ran)], 2).judging(vec![
+        Judges::Only(ids_of(&plans, "a")),
+        Judges::Only(ids_of(&plans, "b")),
+    ]);
+    let done = run(&plans, Some(workers));
+    assert_eq!(done.status, Ok(Some(RunStatus::Complete)));
+    let mut ran = ran.lock().unwrap().clone();
+    ran.sort();
+    assert_eq!(
+        ran,
+        [("go", "a".to_string()), ("rust", "b".to_string())],
+        "each mutant ran in its own program alone"
+    );
+    let decided = decisions(&done.events);
+    assert_eq!(decided.len(), 2);
+    assert!(
+        decided
+            .iter()
+            .all(|(_, verdict)| *verdict == Verdict::Killed)
+    );
+    // The routing is on the stream: the program the mutant is not judged by
+    // says it is not called there, though the program recorded nothing.
+    let by_id = |program, function| {
+        let id = &ids_of(&plans, function).iter().next().unwrap().0.clone();
+        drives_of(&done.events, program)
+            .into_iter()
+            .find(|(mutant, _)| mutant == id)
+            .map(|(_, kind)| kind)
+    };
+    assert_eq!(by_id(0, "a"), Some("every"));
+    assert_eq!(by_id(0, "b"), Some("not-called"));
+    assert_eq!(by_id(1, "a"), Some("not-called"));
+    assert_eq!(by_id(1, "b"), Some("every"));
+}
+
+#[test]
+fn test_judges_for_another_number_of_programs_than_the_workers_hold_are_refused() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let workers = workers(&runs).judging(vec![Judges::Every, Judges::Every]);
+    let Err(RunLayerError::Workers { cause, .. }) = run(&plans(), Some(workers)).status else {
+        panic!("judges for two programs of workers holding one");
+    };
+    assert_eq!(
+        cause,
+        Report::of(&Reason::JudgesMismatch {
+            programs: 1,
+            judges: 2
+        })
     );
 }

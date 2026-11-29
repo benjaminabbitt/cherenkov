@@ -1,5 +1,5 @@
 extensions = ["py"]
-exclude = ["**/test_*.py", "**/*_test.py", "**/tests/**", "**/conftest.py", "**/.venv/**", "**/venv/**"]
+exclude = ["**/test_*.py", "**/*_test.py", "**/tests/**", "**/conftest.py", "**/.venv/**", "**/venv/**", "**/target/**"]
 unit_types = ["None"]
 disabled_operators = []
 # The contents of a function body that returns a value; {} marks the value.

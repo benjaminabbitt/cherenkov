@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cherenkov_mutation::execution::{RawOutcome, Tier};
@@ -50,7 +52,7 @@ impl Tap for Recording {}
 #[test]
 fn test_a_preparation_is_reported_with_its_baseline_as_observed_and_what_recording_found() {
     let plans = plans();
-    let fact = report(preparation(Some(recording(&plans))), &plans);
+    let fact = report(preparation(Some(recording(&plans))), &plans, &Judges::Every);
     assert_eq!(fact.index, 1);
     assert_eq!(fact.program, "target/debug/deps/calc-0123");
     assert_eq!(fact.prepared_ms, 900);
@@ -83,7 +85,7 @@ fn test_a_preparation_whose_baseline_failed_is_reported_without_a_recording() {
         baseline_failures: vec!["test_a at tests/calc.rs:5:5: boom".to_string()],
         ..preparation(None)
     };
-    let fact = report(failing, &plans());
+    let fact = report(failing, &plans(), &Judges::Every);
     assert_eq!(
         fact.baseline_failures,
         ["test_a at tests/calc.rs:5:5: boom"]
@@ -108,7 +110,7 @@ fn test_the_programs_a_runner_reads_come_back_in_index_order_with_their_budgets_
             budget_ms,
             drives,
         };
-    let fact = report(preparation(Some(recording(&plans))), &plans);
+    let fact = report(preparation(Some(recording(&plans))), &plans, &Judges::Every);
     let programs = programs(vec![
         prepared(1, 7_500, "it-2", fact.drives),
         prepared(0, 2_000, "", None),
@@ -140,11 +142,50 @@ fn test_a_failed_baselines_output_tail_is_in_the_fact_and_a_passed_ones_is_not()
         ..preparation(None)
     };
     assert_eq!(
-        report(failing, &plans()).baseline_output_tail.as_deref(),
+        report(failing, &plans(), &Judges::Every)
+            .baseline_output_tail
+            .as_deref(),
         Some("boom\n")
     );
     assert_eq!(
-        report(preparation(None), &plans()).baseline_output_tail,
+        report(preparation(None), &plans(), &Judges::Every).baseline_output_tail,
         None
     );
+}
+
+fn silent_recording() -> Recording {
+    Recording {
+        tests: None,
+        selection: Picked::EveryTest {
+            why: Report::new("no-recording"),
+        },
+        driven: None,
+    }
+}
+
+#[test]
+fn test_a_program_judging_every_planned_mutant_records_nothing_more_than_it_found() {
+    let plans = plans();
+    let all = Judges::Only(Arc::new(plans.iter().map(|p| p.id.clone()).collect()));
+    let fact = report(preparation(Some(silent_recording())), &plans, &all);
+    assert_eq!(fact.drives, None, "it could not tell, and it judges all");
+}
+
+#[test]
+fn test_a_program_that_cannot_record_still_says_which_mutants_it_does_not_judge() {
+    let plans = plans();
+    let first = Judges::Only(Arc::new(BTreeSet::from([plans[0].id.clone()])));
+    let fact = report(preparation(Some(silent_recording())), &plans, &first);
+    let kinds: Vec<_> = fact
+        .drives
+        .unwrap()
+        .drives
+        .into_iter()
+        .map(|d| match d.driven.unwrap().kind {
+            DrivenKind::NotCalled(_) => "not-called",
+            DrivenKind::Every(_) => "every",
+            DrivenKind::Tests(_) => "tests",
+        })
+        .collect();
+    assert_eq!(kinds, ["every", "not-called"]);
 }

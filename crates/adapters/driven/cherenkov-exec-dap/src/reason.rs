@@ -55,6 +55,10 @@ pub enum Reason {
     /// The mutant's file is not compiled in this build: a cfg or a cargo
     /// feature is off.
     NotInBuild,
+    /// No executor of this run runs the mutant's language: it has no test
+    /// program here (Python, or a Go or Rust project with no root `go.mod`
+    /// or `Cargo.toml`).
+    NoExecutor { language: String },
     /// The mutant's code runs inside rustc (a proc-macro or a build script),
     /// which no test program of this run observes.
     CompileTimeCode,
@@ -99,6 +103,7 @@ impl Diagnostic for Reason {
             Reason::UnresolvedInSource { .. } => code!("unresolved-in-source"),
             Reason::RustcRejects { .. } => code!("rustc-rejects"),
             Reason::NotInBuild => code!("not-in-build"),
+            Reason::NoExecutor { .. } => code!("no-executor"),
             Reason::CompileTimeCode => code!("compile-time-code"),
         }
     }
@@ -127,6 +132,7 @@ impl Diagnostic for Reason {
                 ("built", Arg::nested(built)),
                 ("constructor", Arg::nested(constructor)),
             ],
+            Reason::NoExecutor { language } => vec![("language", language.as_str().into())],
             Reason::FloatResult { bytes } => vec![("bytes", (*bytes).into())],
             Reason::NoCodeForLine { line } => vec![("line", (*line).into())],
             Reason::NotInProgram { file, line } => {
@@ -208,6 +214,9 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         },
         Reason::RustcRejects { detail: text("d") },
         Reason::NotInBuild,
+        Reason::NoExecutor {
+            language: text("python"),
+        },
         Reason::CompileTimeCode,
     ];
     reasons

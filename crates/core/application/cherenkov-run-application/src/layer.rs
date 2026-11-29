@@ -7,12 +7,14 @@
 //! mutants once they are handed on, and both policies move the work between
 //! the run and its mutants, until the run ends.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use angzarr_embedded::angzarr_bus::Outcome;
 use angzarr_embedded::v1::Uuid;
+use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::MutantExecutor;
 use cherenkov_run_ports::{Edge, Listing, Serving, Subscriptions};
@@ -49,6 +51,49 @@ pub struct Settings {
 pub struct Workers {
     pub sets: Vec<Vec<Box<dyn MutantExecutor + Send>>>,
     pub jobs: usize,
+    /// Which mutants each program judges, by the program's index; none
+    /// given: every program judges every mutant.
+    pub judges: Vec<Judges>,
+}
+
+/// Which mutants a test program judges. A program that does not judge a
+/// mutant is never run with it: the run records the mutant as not called
+/// by it, under any selection of tests, so the routing is on the run's
+/// stream and survives a resume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Judges {
+    /// Every mutant.
+    Every,
+    /// Only the mutants of these ids.
+    Only(Arc<BTreeSet<MutantId>>),
+}
+
+impl Judges {
+    /// Whether the program judges the mutant of `id`.
+    pub fn judges(&self, id: &MutantId) -> bool {
+        match self {
+            Judges::Every => true,
+            Judges::Only(ids) => ids.contains(id),
+        }
+    }
+
+    /// What program `program` judges among `judges`, one for each program;
+    /// every mutant where none is given.
+    pub(crate) fn of(judges: &[Judges], program: usize) -> &Judges {
+        judges.get(program).unwrap_or(&Judges::Every)
+    }
+
+    /// The plans of `plans` the program judges, in order.
+    pub(crate) fn own(&self, plans: &Arc<[MutantPlan]>) -> Arc<[MutantPlan]> {
+        match self {
+            Judges::Every => plans.clone(),
+            Judges::Only(_) => plans
+                .iter()
+                .filter(|p| self.judges(&p.id))
+                .cloned()
+                .collect(),
+        }
+    }
 }
 
 /// What a started run came to: which run it was, how it ended, and whether
@@ -62,6 +107,22 @@ pub struct Started {
 }
 
 impl Workers {
+    /// Workers over `sets`, one executor per test program in each, `jobs`
+    /// programs prepared at once; every program judges every mutant.
+    pub fn new(sets: Vec<Vec<Box<dyn MutantExecutor + Send>>>, jobs: usize) -> Workers {
+        Workers {
+            sets,
+            jobs,
+            judges: Vec::new(),
+        }
+    }
+
+    /// The same workers, each program judging only what `judges` says (one
+    /// for each program, in order).
+    pub fn judging(self, judges: Vec<Judges>) -> Workers {
+        Workers { judges, ..self }
+    }
+
     /// How many test programs each worker drives.
     fn programs(&self) -> usize {
         self.sets.first().map_or(0, Vec::len)
@@ -167,7 +228,11 @@ async fn work<C: Serving + 'static>(
     live: &LiveRuns,
     readers: Readers,
 ) -> Result<(), RunLayerError> {
-    let Workers { mut sets, jobs } = workers;
+    let Workers {
+        mut sets,
+        jobs,
+        judges,
+    } = workers;
     if sets.is_empty() {
         return Err(RunLayerError::Workers {
             program: None,
@@ -181,13 +246,22 @@ async fn work<C: Serving + 'static>(
             cause: Report::of(&Reason::NoTestPrograms),
         });
     }
+    if !judges.is_empty() && judges.len() != first.len() {
+        return Err(RunLayerError::Workers {
+            program: None,
+            cause: Report::of(&Reason::JudgesMismatch {
+                programs: first.len() as u64,
+                judges: judges.len() as u64,
+            }),
+        });
+    }
     let instances = NonZeroUsize::MIN.saturating_add(sets.len());
     let pool = Pool::new(sets.into_iter().map(Worker::new).collect());
     let runner = Runner::new(core.clone(), pool.clone()).knowing(live.clone());
     let subscriptions = host::subscriptions(live, readers, Some((Box::new(runner), instances)));
     let progress = Progress::default();
     let prepare = async {
-        let prepared = prepare_programs(core.as_ref(), run, plans, first, jobs).await;
+        let prepared = prepare_programs(core.as_ref(), run, plans, first, &judges, jobs).await;
         progress.prepared(&prepared);
         prepared.map(|first| pool.give(Worker::new(first)))
     };
@@ -242,18 +316,20 @@ async fn prepare_programs<E: Edge>(
     run: &Uuid,
     plans: &[MutantPlan],
     first: Vec<Box<dyn MutantExecutor + Send>>,
+    judges: &[Judges],
     jobs: usize,
 ) -> Result<Vec<Box<dyn MutantExecutor + Send>>, RunLayerError> {
     let planned = plans.to_vec();
+    let judging = judges.to_vec();
     let (to, mut told) = unbounded_channel();
     let preparing = tokio::task::spawn_blocking(move || {
-        workers::prepare(&planned, first, jobs, &mut |p| {
+        workers::prepare(&planned, first, &judging, jobs, &mut |p| {
             let _ = to.send(p);
         })
     });
     while let Some(prepared) = told.recv().await {
         match prepared {
-            Ok(preparation) => report_prepared(core, run, plans, preparation).await?,
+            Ok(preparation) => report_prepared(core, run, plans, judges, preparation).await?,
             Err(Failed { program, why }) => {
                 let fact = PreparationFailed {
                     program,
@@ -299,10 +375,12 @@ async fn report_prepared<E: Edge>(
     core: &E,
     run: &Uuid,
     plans: &[MutantPlan],
+    judges: &[Judges],
     preparation: Preparation,
 ) -> Result<(), RunLayerError> {
     let external_id = format!("program {}", preparation.program);
-    let fact = programs::report(preparation, plans);
+    let judging = Judges::of(judges, preparation.program);
+    let fact = programs::report(preparation, plans, judging);
     core.report(run_cover(run), &fact, &external_id).await?;
     Ok(())
 }

@@ -123,6 +123,8 @@ One per mutant, in completion order. Self-contained:
   on this mutant), `no-breakpoint-site`, `no-patch-rule`, `not-in-build` (the mutant's file is
   not compiled by the tests' build: a cfg or a cargo feature is off; `mutants.toml`'s
   `features`, `all_features` or `no_default_features` select them),
+  `no-executor` (the mutant's language has plans but nothing in this run to run them: Python, or
+  Go or Rust in a directory with no root `go.mod` or `Cargo.toml`),
   `compile-time-code` (the code runs inside rustc: a build script, or a
   proc-macro crate whose own tests are not among the run's tests), `other`. For
   `unviable`: `no-default`, `does-not-compile`. A hung mutant is `timeout`,

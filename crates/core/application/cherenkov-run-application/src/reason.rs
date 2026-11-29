@@ -34,6 +34,9 @@ pub enum Reason {
     Resumed,
     /// The project's plan is not the one the run was planned with.
     PlanChanged,
+    /// The workers were told which mutants each program judges for a
+    /// different number of programs than they hold.
+    JudgesMismatch { programs: u64, judges: u64 },
 }
 
 impl fmt::Display for Reason {
@@ -60,6 +63,7 @@ impl Diagnostic for Reason {
             Reason::BaselineFailed => code!("baseline-failed"),
             Reason::Resumed => code!("resumed"),
             Reason::PlanChanged => code!("plan-changed"),
+            Reason::JudgesMismatch { .. } => code!("judges-mismatch"),
         }
     }
 
@@ -69,6 +73,12 @@ impl Diagnostic for Reason {
             Reason::NonePrepared { run } => vec![("run", run.as_str().into())],
             Reason::NoOutcome { mutant } => vec![("mutant", mutant.as_str().into())],
             Reason::ExitDisagrees { tests } => vec![("tests", tests.as_str().into())],
+            Reason::JudgesMismatch { programs, judges } => {
+                vec![
+                    ("programs", (*programs).into()),
+                    ("judges", (*judges).into()),
+                ]
+            }
             _ => Vec::new(),
         }
     }
@@ -93,5 +103,9 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(Reason::BaselineFailed),
         Box::new(Reason::Resumed),
         Box::new(Reason::PlanChanged),
+        Box::new(Reason::JudgesMismatch {
+            programs: 2,
+            judges: 1,
+        }),
     ]
 }

@@ -31,10 +31,7 @@ impl MutantExecutor for Instant8 {
 
 fn workers() -> Workers {
     let set = || -> Vec<Box<dyn MutantExecutor + Send>> { vec![Box::new(Instant8)] };
-    Workers {
-        sets: (0..8).map(|_| set()).collect(),
-        jobs: 2,
-    }
+    Workers::new((0..8).map(|_| set()).collect(), 2)
 }
 
 fn sizes() -> Option<Vec<usize>> {

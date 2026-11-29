@@ -81,10 +81,7 @@ fn workers(ledger: &Path, hold: bool) -> Workers {
         ledger: ledger.to_path_buf(),
         hold,
     });
-    Workers {
-        sets: vec![vec![executor]],
-        jobs: 1,
-    }
+    Workers::new(vec![vec![executor]], 1)
 }
 
 /// What the child does when the test binary is run as one: start the run in
