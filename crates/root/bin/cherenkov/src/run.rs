@@ -1000,6 +1000,8 @@ fn store_file(asked: &Asked) -> Result<Option<PathBuf>, CliError> {
     if let Some(directory) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(directory).map_err(|e| unreadable(directory, &e))?;
     }
+    cherenkov_run_store::ignore_store(path)
+        .map_err(|e| unreadable(path.parent().unwrap_or(Path::new(".")), &e))?;
     Ok(Some(path.clone()))
 }
 
