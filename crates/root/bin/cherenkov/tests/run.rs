@@ -886,6 +886,64 @@ fn test_run_under_a_jobserver_has_its_verdicts_and_gives_every_token_back() {
     }
 }
 
+/// `cherenkov run` on the Rust fixture under no jobserver, with the shared
+/// jobserver's directory under `runtime` (`XDG_RUNTIME_DIR`).
+fn run_alone(runtime: &Path) -> Output {
+    let out = Command::new(env!("CARGO_BIN_EXE_cherenkov"))
+        .arg("run")
+        .arg(fixtures().join("rust"))
+        .args(["--operators", "breadth", "--jobs", "4", "--ephemeral"])
+        .env_remove("CARGO_MAKEFLAGS")
+        .env_remove("MAKEFLAGS")
+        .env_remove("MFLAGS")
+        .env("XDG_RUNTIME_DIR", runtime)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_under_no_jobserver_joins_the_shared_one_and_has_its_verdicts() {
+    let runtime = test_dir::TestDir::new("cherenkov-shared-run");
+    let out = run_alone(&runtime);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("share the machine's jobserver"), "{said}");
+    assert!(runtime.join("cherenkov/jobserver/fifo").exists());
+    assert_eq!(
+        decided_lines(&out.stdout),
+        sorted_lines(fixtures().join("rust/expected-verdicts.txt"))
+    );
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_under_an_inherited_jobserver_does_not_join_the_shared_one() {
+    let runtime = test_dir::TestDir::new("cherenkov-shared-inherited");
+    let client = jobserver::Client::new(2).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cherenkov"));
+    command
+        .arg("run")
+        .arg(fixtures().join("rust"))
+        .args(["--operators", "breadth", "--jobs", "4", "--ephemeral"])
+        .env("XDG_RUNTIME_DIR", &*runtime);
+    client.configure(&mut command);
+    let out = command.output().unwrap();
+    assert!(out.status.success());
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("share a make jobserver"), "{said}");
+    assert!(!said.contains("machine's jobserver"), "{said}");
+    assert!(
+        !runtime.join("cherenkov").exists(),
+        "no shared directory made"
+    );
+}
+
 /// `cherenkov run` on the mixed fixture with the tools' own search path
 /// emptied: what is missing is said, and nothing runs.
 fn run_without_tools(args: &[&str]) -> Output {

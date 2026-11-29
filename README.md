@@ -335,7 +335,7 @@ runs a program (the process's own token for one worker, the jobserver's for
 the rest), so any number of runs and a hook under one jobserver run no more
 workers at once than it allows. A run says which applied: the `workers`
 notice for the machine's size, and `workers share a make jobserver` for a
-jobserver. Without one, nothing is bound but `--jobs`. `--jobs` parallelises Go's Delve sessions too (each worker has one of its own); a Go project whose tests are flaky when run in parallel (shared files or ports) is to fix that, or to run with `--jobs 1`. Without `--jobs`, a run with Rust programs is sized by the machine, and a run of Go alone is one worker. The protocol is the `jobserver` crate's, behind
+jobserver. Without one, a run joins the machine's: see CLAUDE.md, Concurrency (`$XDG_RUNTIME_DIR/cherenkov/jobserver/`, sized to the cores, repaired of the tokens of a killed run; delete the directory, with no run alive, to reset it). `--jobs` still bounds the workers a run has. `--jobs` parallelises Go's Delve sessions too (each worker has one of its own); a Go project whose tests are flaky when run in parallel (shared files or ports) is to fix that, or to run with `--jobs 1`. Without `--jobs`, a run with Rust programs is sized by the machine, and a run of Go alone is one worker. The protocol is the `jobserver` crate's, behind
 `cherenkov-jobserver` (a helper thread asks it for a token when a worker waits
 for one). The workspace's one `unsafe` is there: `inherited()` calls the
 crate's `Client::from_env_ext`, which is `unsafe` because it takes ownership
