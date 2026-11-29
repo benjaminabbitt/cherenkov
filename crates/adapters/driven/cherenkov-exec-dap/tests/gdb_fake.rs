@@ -10,6 +10,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "../../../../../test-support/fake_tool.rs"]
 mod fake_tool;
 
 use cherenkov_exec_dap::gdb::{GdbConfig, GdbSession};
