@@ -24,6 +24,7 @@ loaded runs, and cargo-mutants ran one job where Cherenkov used 20 workers.
 | 2026-11-19 | angzarr-bus (core `099ef5ae`) | 476 (cargo-mutants 478) | 109.7 s (116.2 s by `time`) | 4191.8 s (69 min 52 s), shared with ports | 276 agree of 476 matched; 2 disagree; 4 cargo-mutants-unviable; 194 not runnable | 14 to 50, not sampled | [record](2026-11-19-angzarr-bus.md) |
 | 2026-11-19 | angzarr-embedded (`232580d`) | 90 | 97.3 s (122.0 s by `time`) | 2972.5 s (49 min 32 s) | 30 agree of 81 matched; 1 disagrees; 1 cargo-mutants-unviable; 49 not runnable | 14 to 50, not sampled | [record](2026-11-19-angzarr-embedded.md) |
 | 2026-11-19 | angzarr-ports (core `099ef5ae`) | 14 | 16.7 s (47.8 s by `time`) | not separable (65.2 s of phase time inside the bus run) | 7 agree of 8 matched; 0 disagree | 14 to 50, not sampled | [record](2026-11-19-angzarr-ports.md) |
+| 2026-11-28 | reprise metrics modules (`21c8614`, 11 files) | 422 (cargo-mutants listed the same 422) | 2795.6 s (11 files, 17 workers); cohesion alone 275.9 s | cohesion.rs only: 650.5 s | 11 agree of 11 judged on cohesion.rs; 0 disagree; 2 not runnable | 59 to about 300, not comparable | [record](2026-11-28-reprise-metrics.md) |
 
 How these records were made: by hand, from the runs' output. The two earliest
 records are thin because the 2026-11-17 runs kept little; they say which fields
@@ -69,6 +70,15 @@ agreement (`agreement.tsv`: locations, functions and verdicts, no source text), 
 deficiency log (trimmed of the mutated source text) and cargo-mutants's
 timing summary. The raw `mutants.out` and event streams are larger and are not
 kept here.
+
+## Run in a disposable checkout
+
+A mutation run can write outside the target directory. Mutating a function that
+builds a path changes where the code under test writes: on reprise, a mutated
+`cache::generation_dir` made the tests write cache files into the crate
+directory. Run Cherenkov on a disposable checkout (a git worktree or a copy),
+not on a tree you cannot clean. Cherenkov reports such writes
+(`notice-checkout-written`), so a run that left files behind says so.
 
 ## Recording a run
 

@@ -1,0 +1,50 @@
+finished {"counts": {"killed": 301, "survived": 5, "timeout": 4, "unsupported": 84, "unviable": 28}, "deficiencies": {"evaluator-cannot-apply": 29, "function-not-found": 5, "no-breakpoint-site": 13, "no-patch-rule": 37}, "took_ms": 2795559, "status": "complete"}
+file                             total killed timeout survived notcalled unviable unsupported killrate
+src/metrics/cochange.rs             45     28       3        2         0        1          11 93.9%
+src/metrics/cohesion.rs             14     11       0        0         0        1           2 100.0%
+src/metrics/graph.rs                60     41       1        2         0        6          10 95.5%
+src/metrics/history.rs              14     11       0        0         0        3           0 100.0%
+src/metrics/lang/c.rs               62     51       0        0         0        0          11 100.0%
+src/metrics/lang/go.rs              71     47       0        0         0        1          23 100.0%
+src/metrics/lang/python.rs          44     34       0        0         0        3           7 100.0%
+src/metrics/lang/rust.rs            49     36       0        0         0        1          12 100.0%
+src/metrics/layers.rs               26     20       0        0         0        3           3 100.0%
+src/metrics/layers_report.rs        16      9       0        1         0        4           2 90.0%
+src/metrics/report.rs               21     13       0        0         0        5           3 100.0%
+
+survived   src/metrics/cochange.rs:211:12 canonicalize ror eval-branch "*next == name || hops >= 64" | '>'->'>='
+survived   src/metrics/cochange.rs:211:12 canonicalize ror eval-branch "*next == name || hops == 64" | '>'->'=='
+timeout    src/metrics/cochange.rs:211:12 canonicalize lcr eval-branch "*next == name && hops > 64" | '||'->'&&'
+timeout    src/metrics/cochange.rs:215:9 canonicalize compound-assign eval-then-jump "hops -= 1" [assign] | '+='->'-='
+timeout    src/metrics/cochange.rs:215:9 canonicalize compound-assign eval-then-jump "hops *= 1" [assign] | '+='->'*='
+timeout    src/metrics/graph.rs:260:17 tarjan_scc compound-assign eval-then-jump "frame.next_neighbor *= 1" [assign] | '+='->'*='
+survived   src/metrics/graph.rs:275:28 tarjan_scc ror eval-branch "w_index > v_low" | '<'->'>'
+survived   src/metrics/graph.rs:286:24 tarjan_scc ror eval-branch "v_low <= p_low" | '<'->'<='
+survived   src/metrics/layers_report.rs:168:1 count_cross_language fn-value return-default "1" [force-return] | 'cochange\n        .pairs\n        .iter()\n        .filter(|p| {\n            let a = Lang::from_path(Path::new(&p.a));\n            let b = Lang::from_path(Path::new(&p.b));\n           
+
+unsupported ('src/metrics/cochange.rs', 'evaluator-cannot-apply') 3
+unsupported ('src/metrics/cochange.rs', 'function-not-found') 1
+unsupported ('src/metrics/cochange.rs', 'no-breakpoint-site') 3
+unsupported ('src/metrics/cochange.rs', 'no-patch-rule') 4
+unsupported ('src/metrics/cohesion.rs', 'no-breakpoint-site') 1
+unsupported ('src/metrics/cohesion.rs', 'no-patch-rule') 1
+unsupported ('src/metrics/graph.rs', 'evaluator-cannot-apply') 9
+unsupported ('src/metrics/graph.rs', 'function-not-found') 1
+unsupported ('src/metrics/lang/c.rs', 'evaluator-cannot-apply') 3
+unsupported ('src/metrics/lang/c.rs', 'no-breakpoint-site') 1
+unsupported ('src/metrics/lang/c.rs', 'no-patch-rule') 7
+unsupported ('src/metrics/lang/go.rs', 'evaluator-cannot-apply') 6
+unsupported ('src/metrics/lang/go.rs', 'no-breakpoint-site') 4
+unsupported ('src/metrics/lang/go.rs', 'no-patch-rule') 13
+unsupported ('src/metrics/lang/python.rs', 'evaluator-cannot-apply') 4
+unsupported ('src/metrics/lang/python.rs', 'no-patch-rule') 3
+unsupported ('src/metrics/lang/rust.rs', 'evaluator-cannot-apply') 2
+unsupported ('src/metrics/lang/rust.rs', 'no-breakpoint-site') 3
+unsupported ('src/metrics/lang/rust.rs', 'no-patch-rule') 7
+unsupported ('src/metrics/layers.rs', 'evaluator-cannot-apply') 1
+unsupported ('src/metrics/layers.rs', 'function-not-found') 2
+unsupported ('src/metrics/layers_report.rs', 'no-breakpoint-site') 1
+unsupported ('src/metrics/layers_report.rs', 'no-patch-rule') 1
+unsupported ('src/metrics/report.rs', 'evaluator-cannot-apply') 1
+unsupported ('src/metrics/report.rs', 'function-not-found') 1
+unsupported ('src/metrics/report.rs', 'no-patch-rule') 1

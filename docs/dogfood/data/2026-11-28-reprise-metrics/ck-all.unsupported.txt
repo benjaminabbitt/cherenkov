@@ -1,0 +1,112 @@
+unviable	does-not-compile	src/metrics/cohesion.rs:41:1	analyze	fn-value	return-default "Default::default()" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/c.rs:63:17	extract	struct-field	in-place "FileFacts {\n        \n        ..FileFacts::default()\n    }"
+unsupported	no-patch-rule	src/metrics/lang/rust.rs:109:8	struct_fields	lcr	in-place "let Some(body) = node.child_by_field_name(\"body\")\n        || body.kind() == \
+unsupported	no-patch-rule	src/metrics/cochange.rs:149:13	co_change	lcr	in-place "Lang::from_path(p).is_some() || !overrides.matched(p, false).is_ignore()"
+unsupported	no-patch-rule	src/metrics/lang/go.rs:171:20	collect_items	lcr	in-place "let Some(ty) = node.child_by_field_name(\"type\")\n                || ty.kind() 
+unsupported	no-patch-rule	src/metrics/lang/go.rs:98:5	extract	struct-field	in-place "FileFacts {\n        containers,\n        imports,\n        \n        concrete_t
+unsupported	no-patch-rule	src/metrics/lang/go.rs:98:5	extract	struct-field	in-place "FileFacts {\n        containers,\n        \n        abstract_types,\n        con
+unviable	does-not-compile	src/metrics/lang/rust.rs:162:1	build_container	fn-value	return-default "Default::default()" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/layers.rs:165:22	merge	ror	eval-branch "p.a > p.b"
+unsupported	no-patch-rule	src/metrics/lang/c.rs:87:5	extract	aor	eval-then-jump "span = if func_nodes.is_empty() {\n        (1, src.lines().count().max(1) 
+unsupported	no-breakpoint-site	src/metrics/lang/go.rs:116:33	count_types	match-arm	redirect -> 118:18
+unviable	does-not-compile	src/metrics/graph.rs:174:5	sccs	fn-value	return-default "vec![vec![Default::default()]]" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/rust.rs:168:5	build_container	aor	eval-then-jump "span = impl_blocks\n        .iter()\n        .map(|n| {\n            (\n  
+unsupported	no-patch-rule	src/metrics/lang/go.rs:98:5	extract	struct-field	in-place "FileFacts {\n        containers,\n        imports,\n        abstract_types,\n   
+unsupported	no-breakpoint-site	src/metrics/cochange.rs:231:19	commit_pairs	aor	in-place "i - 1"
+unviable	does-not-compile	src/metrics/report.rs:182:1	analyze_with	fn-value	return-default "Ok(Default::default())" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:140:17	martin_metrics	aor	eval-then-jump "instability = if ca + ce == 0 {\n                    0.0\n                
+unviable	does-not-compile	src/metrics/report.rs:255:1	cohesion_records	fn-value	return-default "vec![Default::default()]" [force-return]
+unviable	does-not-compile	src/metrics/layers.rs:214:1	ranked_dependency_removal	fn-value	return-default "vec![Default::default()]" [force-return]
+unviable	does-not-compile	src/metrics/lang/python.rs:136:1	unwrap_method_candidate	fn-value	return-default "Some((Default::default(), false))" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/cochange.rs:168:13	co_change	compound-assign	eval-then-jump "*pair_support.entry((a, b)).or_insert(0) *= 1" [call,assign]
+unviable	does-not-compile	src/metrics/graph.rs:226:1	tarjan_scc	fn-value	return-default "vec![vec![Default::default()]]" [force-return]
+unsupported	no-breakpoint-site	src/metrics/cohesion.rs:82:19	components	aor	in-place "i - 1"
+unviable	does-not-compile	src/metrics/layers.rs:103:1	compare	fn-value	return-default "Ok(Default::default())" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:290:20	tarjan_scc	ror	eval-branch "lowlink[&v] != indices[&v]"
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:154:17	martin_metrics	aor	eval-then-jump "distance = (abstractness + instability / 1.0).abs()" [call,assign]
+unsupported	no-patch-rule	src/metrics/lang/rust.rs:168:5	build_container	aor	eval-then-jump "span = impl_blocks\n        .iter()\n        .map(|n| {\n            (\n  
+unsupported	evaluator-cannot-apply	src/metrics/lang/python.rs:65:5	build_container	aor	eval-then-jump "span = (\n        class_def.start_position().row as u32 + 1,\n        clas
+unviable	does-not-compile	src/metrics/graph.rs:105:5	adjacency	fn-value	return-default "HashMap::from_iter([(Default::default(), vec![Default::default()])])" [for
+unsupported	no-patch-rule	src/metrics/lang/go.rs:256:5	build_container	aor	eval-then-jump "span = method_nodes\n        .iter()\n        .map(|n| {\n            (\n 
+unviable	does-not-compile	src/metrics/history.rs:110:1	analyze	fn-value	return-default "Ok(Default::default())" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/lang/go.rs:112:5	count_types	compound-assign	eval-then-jump "abstract_types *= 1" [assign]
+unsupported	evaluator-cannot-apply	src/metrics/lang/go.rs:279:13	build_container	aor	eval-then-jump "mspan = (\n                node.start_position().row as u32 + 1,\n        
+unviable	does-not-compile	src/metrics/layers_report.rs:47:1	build	fn-value	return-default "Ok(vec![Default::default()])" [force-return]
+unsupported	no-patch-rule	src/metrics/cochange.rs:231:19	commit_pairs	aor	in-place "i * 1"
+unsupported	no-patch-rule	src/metrics/lang/go.rs:150:17	collect_imports	aor	in-place "node.end_position().row as u32 * 1"
+unsupported	no-patch-rule	src/metrics/lang/python.rs:43:17	extract	struct-field	in-place "FileFacts {\n        \n        ..facts\n    }"
+unsupported	no-breakpoint-site	src/metrics/lang/rust.rs:77:26	collect_items	match-arm	redirect -> 99:14
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:154:17	martin_metrics	aor	eval-then-jump "distance = (abstractness * instability - 1.0).abs()" [call,assign]
+unsupported	no-breakpoint-site	src/metrics/lang/go.rs:169:24	collect_items	match-arm	redirect -> 189:14
+unsupported	no-patch-rule	src/metrics/lang/go.rs:170:16	collect_items	lcr	in-place "let Some(name) = node.child_by_field_name(\"name\")\n                || let Some
+unsupported	function-not-found	src/metrics/layers.rs:170:9	merge	compound-assign	eval-then-jump "*m.entry(key).or_insert(0.0) -= p.weight" [call,assign]
+unsupported	no-patch-rule	src/metrics/lang/rust.rs:114:16	struct_fields	lcr	in-place "child.kind() == \"field_declaration\"\n                || let Some(name) = child
+unviable	does-not-compile	src/metrics/graph.rs:105:5	adjacency	fn-value	return-default "HashMap::from_iter([(Default::default(), vec![])])" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/go.rs:256:5	build_container	aor	eval-then-jump "span = method_nodes\n        .iter()\n        .map(|n| {\n            (\n 
+unsupported	no-patch-rule	src/metrics/lang/go.rs:112:8	count_types	lcr	in-place "node.kind() == \"type_spec\"\n        || let Some(ty) = node.child_by_field_name
+unviable	does-not-compile	src/metrics/layers_report.rs:96:1	static_pairs	fn-value	return-default "vec![Default::default()]" [force-return]
+unsupported	no-breakpoint-site	src/metrics/lang/go.rs:181:33	collect_items	match-arm	redirect -> 189:14
+unsupported	evaluator-cannot-apply	src/metrics/lang/go.rs:112:5	count_types	compound-assign	eval-then-jump "concrete_types *= 1" [assign]
+unsupported	evaluator-cannot-apply	src/metrics/lang/rust.rs:206:13	build_container	aor	eval-then-jump "mspan = (\n                node.start_position().row as u32 + 1,\n        
+unsupported	evaluator-cannot-apply	src/metrics/cochange.rs:127:9	co_change	compound-assign	eval-then-jump "commits_walked *= 1" [assign]
+unsupported	no-patch-rule	src/metrics/lang/rust.rs:142:16	enum_fields	lcr	in-place "field.kind() == \"field_declaration\"\n                || let Some(name) = field
+unsupported	no-breakpoint-site	src/metrics/lang/c.rs:221:34	collect_top_level	match-arm	redirect -> 233:14
+unsupported	evaluator-cannot-apply	src/metrics/lang/go.rs:112:5	count_types	compound-assign	eval-then-jump "concrete_types -= 1" [assign]
+unsupported	function-not-found	src/metrics/cochange.rs:165:13	co_change	compound-assign	eval-then-jump "*touches.entry(f.clone()).or_insert(0) *= 1" [call,assign]
+unsupported	no-patch-rule	src/metrics/layers_report.rs:151:23	project_clone	aor	in-place "i * 1"
+unviable	does-not-compile	src/metrics/report.rs:194:1	analyze_full	fn-value	return-default "Ok((Default::default(), Default::default()))" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/lang/c.rs:105:13	extract	aor	eval-then-jump "mspan = (\n                node.start_position().row as u32 * 1,\n        
+unviable	does-not-compile	src/metrics/cochange.rs:249:1	parse_log	fn-value	return-default "vec![vec![Default::default()]]" [force-return]
+unviable	does-not-compile	src/metrics/graph.rs:122:5	martin_metrics	fn-value	return-default "vec![Default::default()]" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/rust.rs:27:17	extract	struct-field	in-place "FileFacts {\n        \n        ..FileFacts::default()\n    }"
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:140:17	martin_metrics	aor	eval-then-jump "instability = if ca + ce == 0 {\n                    0.0\n                
+unviable	does-not-compile	src/metrics/report.rs:173:1	analyze	fn-value	return-default "Ok(Default::default())" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/lang/c.rs:105:13	extract	aor	eval-then-jump "mspan = (\n                node.start_position().row as u32 + 1,\n        
+unviable	does-not-compile	src/metrics/report.rs:292:1	build_section	fn-value	return-default "(Default::default(), Default::default())" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:154:17	martin_metrics	aor	eval-then-jump "distance = (abstractness - instability - 1.0).abs()" [call,assign]
+unsupported	evaluator-cannot-apply	src/metrics/cochange.rs:160:13	co_change	compound-assign	eval-then-jump "commits_dropped_bulk *= 1" [assign]
+unviable	does-not-compile	src/metrics/layers.rs:178:1	ranked_extraction	fn-value	return-default "vec![Default::default()]" [force-return]
+unviable	does-not-compile	src/metrics/graph.rs:82:5	universe	fn-value	return-default "vec![Default::default()]" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/c.rs:292:20	collect_parameter_names	lcr	in-place "let Some(d) = p.child_by_field_name(\"declarator\")\n                    || let 
+unsupported	no-breakpoint-site	src/metrics/layers_report.rs:151:23	project_clone	aor	in-place "i - 1"
+unsupported	evaluator-cannot-apply	src/metrics/lang/python.rs:65:5	build_container	aor	eval-then-jump "span = (\n        class_def.start_position().row as u32 * 1,\n        clas
+unsupported	no-patch-rule	src/metrics/lang/c.rs:87:5	extract	aor	eval-then-jump "span = if func_nodes.is_empty() {\n        (1, src.lines().count().max(1) 
+unsupported	evaluator-cannot-apply	src/metrics/lang/c.rs:191:5	preproc_line_span	aor	eval-then-jump "end = if end_pos.column == 0 {\n        end_pos.row as u32\n    } else {\n
+unsupported	no-patch-rule	src/metrics/lang/rust.rs:59:17	extract	struct-field	in-place "FileFacts {\n        \n        ..facts\n    }"
+unsupported	no-patch-rule	src/metrics/report.rs:342:5	build_section	aor	eval-then-jump "nodes = graph\n        .martin_metrics()\n        .into_iter()\n        .m
+unsupported	no-patch-rule	src/metrics/cochange.rs:172:5	co_change	aor	eval-then-jump "pairs = pair_support\n        .into_iter()\n        .filter(|(_, support)|
+unsupported	no-patch-rule	src/metrics/lang/python.rs:27:17	extract	struct-field	in-place "FileFacts {\n        \n        ..FileFacts::default()\n    }"
+unsupported	no-patch-rule	src/metrics/lang/go.rs:149:17	collect_imports	aor	in-place "node.start_position().row as u32 * 1"
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:154:17	martin_metrics	aor	eval-then-jump "distance = (abstractness + instability + 1.0).abs()" [call,assign]
+unsupported	function-not-found	src/metrics/graph.rs:214:13	propagation_cost	compound-assign	eval-then-jump "reachable_pairs *= visited.len() as u64" [call,assign]
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:148:17	martin_metrics	aor	eval-then-jump "abstractness = if total_types == 0 {\n                    0.0\n           
+unsupported	evaluator-cannot-apply	src/metrics/lang/python.rs:96:13	build_container	aor	eval-then-jump "mspan = (\n                fn_node.start_position().row as u32 + 1,\n     
+unsupported	no-patch-rule	src/metrics/lang/go.rs:136:8	collect_imports	lcr	in-place "node.kind() == \"import_spec\"\n        || let Some(path_node) = node.child_by_f
+unsupported	no-breakpoint-site	src/metrics/cochange.rs:287:20	parse_log	match-guard	eval-branch "true" [call]
+unsupported	no-patch-rule	src/metrics/lang/c.rs:157:8	collect_includes	lcr	in-place "node.kind() == \"preproc_include\"\n        || let Some(path_node) = node.child_
+unsupported	no-patch-rule	src/metrics/lang/python.rs:179:14	first_parameter_name	ror	in-place "name.kind() != \"identifier\""
+unviable	does-not-compile	src/metrics/layers_report.rs:139:1	project_clone	fn-value	return-default "vec![Default::default()]" [force-return]
+unsupported	function-not-found	src/metrics/report.rs:206:13	analyze_full	compound-assign	eval-then-jump "*unsupported.entry(lang).or_default() *= 1" [call,assign]
+unsupported	no-breakpoint-site	src/metrics/lang/rust.rs:91:24	collect_items	match-arm	redirect -> 99:14
+unsupported	evaluator-cannot-apply	src/metrics/report.rs:210:13	analyze_full	compound-assign	eval-then-jump "stats.files_unreadable *= 1" [assign]
+unviable	does-not-compile	src/metrics/lang/go.rs:250:1	build_container	fn-value	return-default "Default::default()" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/c.rs:143:5	extract	struct-field	in-place "FileFacts {\n        \n        imports,\n        ..facts\n    }"
+unviable	does-not-compile	src/metrics/lang/python.rs:60:1	build_container	fn-value	return-default "Default::default()" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/lang/rust.rs:206:13	build_container	aor	eval-then-jump "mspan = (\n                node.start_position().row as u32 * 1,\n        
+unsupported	no-patch-rule	src/metrics/lang/go.rs:56:17	extract	struct-field	in-place "FileFacts {\n        \n        ..FileFacts::default()\n    }"
+unviable	does-not-compile	src/metrics/history.rs:181:1	walk	fn-value	return-default "Ok(Default::default())" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/c.rs:143:5	extract	struct-field	in-place "FileFacts {\n        containers: vec![container],\n        \n        ..facts\n  
+unviable	does-not-compile	src/metrics/layers_report.rs:116:1	project_cochange	fn-value	return-default "vec![Default::default()]" [force-return]
+unsupported	no-patch-rule	src/metrics/lang/go.rs:98:5	extract	struct-field	in-place "FileFacts {\n        \n        imports,\n        abstract_types,\n        concre
+unsupported	evaluator-cannot-apply	src/metrics/lang/python.rs:96:13	build_container	aor	eval-then-jump "mspan = (\n                fn_node.start_position().row as u32 * 1,\n     
+unsupported	evaluator-cannot-apply	src/metrics/graph.rs:216:9	propagation_cost	aor	eval-return "reachable_pairs as f64 % (n as u64 * n as u64) as f64" [force-return]
+unviable	does-not-compile	src/metrics/history.rs:233:1	snapshot_of	fn-value	return-default "Default::default()" [force-return]
+unsupported	evaluator-cannot-apply	src/metrics/lang/go.rs:279:13	build_container	aor	eval-then-jump "mspan = (\n                node.start_position().row as u32 * 1,\n        
+unviable	does-not-compile	src/metrics/lang/python.rs:136:1	unwrap_method_candidate	fn-value	return-default "Some((Default::default(), true))" [force-return]
+unsupported	no-breakpoint-site	src/metrics/cochange.rs:287:20	parse_log	match-guard	eval-branch "false" [call]
+unsupported	no-patch-rule	src/metrics/cohesion.rs:82:19	components	aor	in-place "i * 1"
+unsupported	no-patch-rule	src/metrics/cochange.rs:172:5	co_change	aor	eval-then-jump "pairs = pair_support\n        .into_iter()\n        .filter(|(_, support)|
+unsupported	function-not-found	src/metrics/layers.rs:201:30	ranked_extraction	aor	eval-return "r.cochange_weight.unwrap_or(0.0) * r.clone_weight.unwrap_or(0.0)" [call,force
+unsupported	no-breakpoint-site	src/metrics/lang/rust.rs:84:24	collect_items	match-arm	redirect -> 99:14
+unsupported	evaluator-cannot-apply	src/metrics/lang/go.rs:112:5	count_types	compound-assign	eval-then-jump "abstract_types -= 1" [assign]
+unsupported	no-breakpoint-site	src/metrics/lang/go.rs:117:30	count_types	match-arm	redirect -> 118:18
