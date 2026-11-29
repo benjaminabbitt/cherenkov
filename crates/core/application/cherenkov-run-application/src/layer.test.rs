@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -6,6 +7,7 @@ use angzarr_embedded::OnRetryable;
 use angzarr_embedded::angzarr_ports::memory::MemoryStore;
 use cherenkov_embedded_edge::RunStore;
 use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::id::MutantId;
 use cherenkov_run_domain::Verdict;
 use cherenkov_run_domain::events::run_event;
 use cherenkov_run_ports::Edge;
@@ -753,5 +755,128 @@ async fn test_the_bus_goes_on_while_a_reader_has_not_handled_the_runs_finish() {
     assert!(
         !progress.more(&live, &run_id, false),
         "every reader caught up"
+    );
+}
+
+/// Kills every mutant it is run with, and says which program ran which
+/// function. It cannot record, so the run layer's own routing is all that
+/// keeps a mutant out of a program.
+struct Noting {
+    program: &'static str,
+    ran: Arc<std::sync::Mutex<Vec<(&'static str, String)>>>,
+}
+
+impl MutantExecutor for Noting {
+    fn run(&mut self, plan: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
+        let function = plan.function.clone().unwrap_or_default();
+        self.ran.lock().unwrap().push((self.program, function));
+        Ok(exited(101).into())
+    }
+
+    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        Ok(exited(0).into())
+    }
+
+    fn describe(&self) -> Option<String> {
+        Some(self.program.to_string())
+    }
+}
+
+/// The ids of the plans of `functions`.
+fn ids_of(plans: &[MutantPlan], function: &str) -> Arc<BTreeSet<MutantId>> {
+    Arc::new(
+        plans
+            .iter()
+            .filter(|p| p.function.as_deref() == Some(function))
+            .map(|p| p.id.clone())
+            .collect(),
+    )
+}
+
+/// What a program's preparation recorded of each mutant's function.
+fn drives_of(events: &[RunEvent], program: u32) -> Vec<(String, &'static str)> {
+    let drives = events.iter().find_map(|event| match event {
+        RunEvent::ProgramPrepared(p) if p.index == program => p.drives.clone(),
+        _ => None,
+    });
+    drives
+        .unwrap_or_default()
+        .drives
+        .into_iter()
+        .map(|d| {
+            let kind = match d.driven.map(|d| d.kind) {
+                Some(cherenkov_run_domain::DrivenKind::NotCalled(_)) => "not-called",
+                Some(cherenkov_run_domain::DrivenKind::Every(_)) => "every",
+                Some(cherenkov_run_domain::DrivenKind::Tests(_)) => "tests",
+                None => "none",
+            };
+            (d.mutant, kind)
+        })
+        .collect()
+}
+
+#[test]
+fn test_a_mutant_is_run_only_in_the_programs_that_judge_it_though_they_cannot_record() {
+    let plans = plans();
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let set = |ran: &Arc<std::sync::Mutex<Vec<(&'static str, String)>>>| -> Vec<Box<dyn MutantExecutor + Send>> {
+        ["go", "rust"]
+            .into_iter()
+            .map(|program| {
+                Box::new(Noting {
+                    program,
+                    ran: ran.clone(),
+                }) as Box<dyn MutantExecutor + Send>
+            })
+            .collect()
+    };
+    let workers = Workers::new(vec![set(&ran), set(&ran)], 2).judging(vec![
+        Judges::Only(ids_of(&plans, "a")),
+        Judges::Only(ids_of(&plans, "b")),
+    ]);
+    let done = run(&plans, Some(workers));
+    assert_eq!(done.status, Ok(Some(RunStatus::Complete)));
+    let mut ran = ran.lock().unwrap().clone();
+    ran.sort();
+    assert_eq!(
+        ran,
+        [("go", "a".to_string()), ("rust", "b".to_string())],
+        "each mutant ran in its own program alone"
+    );
+    let decided = decisions(&done.events);
+    assert_eq!(decided.len(), 2);
+    assert!(
+        decided
+            .iter()
+            .all(|(_, verdict)| *verdict == Verdict::Killed)
+    );
+    // The routing is on the stream: the program the mutant is not judged by
+    // says it is not called there, though the program recorded nothing.
+    let by_id = |program, function| {
+        let id = &ids_of(&plans, function).iter().next().unwrap().0.clone();
+        drives_of(&done.events, program)
+            .into_iter()
+            .find(|(mutant, _)| mutant == id)
+            .map(|(_, kind)| kind)
+    };
+    assert_eq!(by_id(0, "a"), Some("every"));
+    assert_eq!(by_id(0, "b"), Some("not-called"));
+    assert_eq!(by_id(1, "a"), Some("not-called"));
+    assert_eq!(by_id(1, "b"), Some("every"));
+}
+
+#[test]
+fn test_judges_for_another_number_of_programs_than_the_workers_hold_are_refused() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let workers = workers(&runs).judging(vec![Judges::Every, Judges::Every]);
+    let Err(RunLayerError::Workers { cause, .. }) = run(&plans(), Some(workers)).status else {
+        panic!("judges for two programs of workers holding one");
+    };
+    assert_eq!(
+        cause,
+        Report::of(&Reason::JudgesMismatch {
+            programs: 1,
+            judges: 2
+        })
     );
 }

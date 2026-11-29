@@ -21,7 +21,7 @@ use cherenkov_run_wire::output::VerdictLine;
 
 use crate::covers::{mutant_cover, run_cover};
 use crate::host::Readers;
-use crate::layer::{Settings, Started, Workers, plan_run, start};
+use crate::layer::{Judges, Settings, Started, Workers, plan_run, start};
 #[cfg(feature = "purge")]
 use crate::resume::settle;
 use crate::test_plans::many;
@@ -485,4 +485,116 @@ async fn test_a_run_planned_for_one_program_is_not_the_run_of_workers_driving_tw
         Some(RunStatus::Abandoned)
     );
     assert_eq!(ran.status, Some(RunStatus::Complete));
+}
+
+/// Two programs of one worker, each tagging what it runs in the ledger as
+/// `program:id`, the first holding on the ledger's `hold`th run. Program 0
+/// judges the mutants in `a` (the even ones), program 1 those in `b`.
+fn routed(
+    ledger: &Arc<Ledger>,
+    hold: usize,
+    gate: &Arc<Mutex<Receiver<()>>>,
+    plans: &[MutantPlan],
+    routing: bool,
+) -> Workers {
+    struct Tagged {
+        program: usize,
+        inner: Executor,
+    }
+    impl MutantExecutor for Tagged {
+        fn run(&mut self, plan: &MutantPlan, budget: Budget) -> Result<Observed, ExecError> {
+            let tagged = MutantPlan {
+                id: cherenkov_mutation::id::MutantId(format!("{}:{}", self.program, plan.id.0)),
+                ..plan.clone()
+            };
+            self.inner.run(&tagged, budget)
+        }
+        fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
+            self.inner.baseline(budget)
+        }
+    }
+    let set = (0..2)
+        .map(|program| {
+            Box::new(Tagged {
+                program,
+                inner: Executor {
+                    ledger: ledger.clone(),
+                    hold,
+                    gate: gate.clone(),
+                },
+            }) as Box<dyn MutantExecutor + Send>
+        })
+        .collect();
+    let workers = Workers::new(vec![set], 1);
+    if !routing {
+        return workers;
+    }
+    let of = |function: &str| {
+        Judges::Only(Arc::new(
+            plans
+                .iter()
+                .filter(|p| p.function.as_deref() == Some(function))
+                .map(|p| p.id.clone())
+                .collect(),
+        ))
+    };
+    workers.judging(vec![of("a"), of("b")])
+}
+
+#[tokio::test]
+async fn test_a_resumed_run_keeps_the_routing_its_first_process_recorded() {
+    let core = Arc::new(new_core().await);
+    let plans = many(MUTANTS);
+    let ledger = Arc::new(Ledger::default());
+    let (release, gate): (Sender<()>, Receiver<()>) = channel();
+    let gate = Arc::new(Mutex::new(gate));
+    let fresh = new_run();
+    let asked = settings();
+    let first = start(
+        &core,
+        fresh.clone(),
+        &plans,
+        &asked,
+        Some(routed(&ledger, 4, &gate, &plans, true)),
+        Readers::printing(silent()),
+    );
+    let waiting = async {
+        while ledger.count() < 4 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::select! {
+        done = first => panic!("the first run ended on its own: {:?}", done.map(|s| s.status)),
+        timed = tokio::time::timeout(Duration::from_secs(30), waiting) => timed.expect("the mutants began"),
+    }
+    drop(release);
+
+    // The next process gives no routing at all: it is the stream's.
+    let (_, open) = channel();
+    let open = Arc::new(Mutex::new(open));
+    let again = started(
+        &core,
+        &new_run(),
+        &plans,
+        &settings(),
+        Some(routed(&ledger, usize::MAX, &open, &plans, false)),
+    )
+    .await;
+
+    assert!(again.resumed);
+    assert_eq!(again.run, fresh);
+    assert_eq!(again.status, Some(RunStatus::Complete));
+    let ran = ledger.0.lock().unwrap().clone();
+    for (i, plan) in plans.iter().enumerate() {
+        let wrong = format!("{}:{}", 1 - i % 2, plan.id.0);
+        assert!(
+            !ran.contains(&wrong),
+            "mutant {i} ran in a program that does not judge it: {wrong}"
+        );
+    }
+    assert_eq!(
+        ran.len(),
+        MUTANTS + 1,
+        "each ran once, the one caught twice"
+    );
 }

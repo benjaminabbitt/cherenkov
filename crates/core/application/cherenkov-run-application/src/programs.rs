@@ -15,14 +15,22 @@ use cherenkov_run_domain::{
 };
 use cherenkov_run_ports::executor::{self as core, Selection as Chosen};
 
+use crate::layer::Judges;
 use crate::reason::Reason;
 use crate::workers::{Preparation, Programs};
 use cherenkov_run_domain::why;
 use coded_diagnostic::Report;
 
 /// `preparation` of a program, as the fact the run is told: its baseline
-/// as observed, and what recording found, for each of `plans`.
-pub fn report(preparation: Preparation, plans: &[MutantPlan]) -> PreparationReported {
+/// as observed, and what recording found, for each of `plans`. The program
+/// recorded only the plans `judges` says it judges; any other is told as
+/// not called, whatever the program could record, so that no program runs a
+/// mutant it does not judge, and the run says so on its stream.
+pub fn report(
+    preparation: Preparation,
+    plans: &[MutantPlan],
+    judges: &Judges,
+) -> PreparationReported {
     let Preparation {
         program,
         describe,
@@ -59,9 +67,37 @@ pub fn report(preparation: Preparation, plans: &[MutantPlan]) -> PreparationRepo
                 (Selection::EveryTest, Vec::new(), Some(why::encode(&why)))
             }
         };
-        fact.drives = recording.driven.map(|driven| drives(plans, &driven));
+        fact.drives = routed(plans, judges, recording.driven);
     }
     fact
+}
+
+/// What the program says of every plan: what it recorded of the plans it
+/// judges, in order (every test where it recorded nothing), and that the
+/// others are not called. None for a program that judges every plan and
+/// recorded nothing.
+fn routed(
+    plans: &[MutantPlan],
+    judges: &Judges,
+    recorded: Option<Vec<core::Driven>>,
+) -> Option<Drives> {
+    if *judges == Judges::Every {
+        return recorded.map(|driven| drives(plans, &driven));
+    }
+    let mut recorded = recorded.map(Vec::into_iter);
+    let all: Vec<core::Driven> = plans
+        .iter()
+        .map(|plan| {
+            if !judges.judges(&plan.id) {
+                return core::Driven::NotCalled;
+            }
+            recorded
+                .as_mut()
+                .and_then(Iterator::next)
+                .unwrap_or(core::Driven::Every)
+        })
+        .collect();
+    Some(drives(plans, &all))
 }
 
 /// For each plan, which tests call its function.

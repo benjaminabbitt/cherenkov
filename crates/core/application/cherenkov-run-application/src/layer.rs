@@ -76,6 +76,24 @@ impl Judges {
             Judges::Only(ids) => ids.contains(id),
         }
     }
+
+    /// What program `program` judges among `judges`, one for each program;
+    /// every mutant where none is given.
+    pub(crate) fn of(judges: &[Judges], program: usize) -> &Judges {
+        judges.get(program).unwrap_or(&Judges::Every)
+    }
+
+    /// The plans of `plans` the program judges, in order.
+    pub(crate) fn own(&self, plans: &Arc<[MutantPlan]>) -> Arc<[MutantPlan]> {
+        match self {
+            Judges::Every => plans.clone(),
+            Judges::Only(_) => plans
+                .iter()
+                .filter(|p| self.judges(&p.id))
+                .cloned()
+                .collect(),
+        }
+    }
 }
 
 /// What a started run came to: which run it was, how it ended, and whether
@@ -213,7 +231,7 @@ async fn work<C: Serving + 'static>(
     let Workers {
         mut sets,
         jobs,
-        judges: _,
+        judges,
     } = workers;
     if sets.is_empty() {
         return Err(RunLayerError::Workers {
@@ -228,13 +246,22 @@ async fn work<C: Serving + 'static>(
             cause: Report::of(&Reason::NoTestPrograms),
         });
     }
+    if !judges.is_empty() && judges.len() != first.len() {
+        return Err(RunLayerError::Workers {
+            program: None,
+            cause: Report::of(&Reason::JudgesMismatch {
+                programs: first.len() as u64,
+                judges: judges.len() as u64,
+            }),
+        });
+    }
     let instances = NonZeroUsize::MIN.saturating_add(sets.len());
     let pool = Pool::new(sets.into_iter().map(Worker::new).collect());
     let runner = Runner::new(core.clone(), pool.clone()).knowing(live.clone());
     let subscriptions = host::subscriptions(live, readers, Some((Box::new(runner), instances)));
     let progress = Progress::default();
     let prepare = async {
-        let prepared = prepare_programs(core.as_ref(), run, plans, first, jobs).await;
+        let prepared = prepare_programs(core.as_ref(), run, plans, first, &judges, jobs).await;
         progress.prepared(&prepared);
         prepared.map(|first| pool.give(Worker::new(first)))
     };
@@ -289,18 +316,20 @@ async fn prepare_programs<E: Edge>(
     run: &Uuid,
     plans: &[MutantPlan],
     first: Vec<Box<dyn MutantExecutor + Send>>,
+    judges: &[Judges],
     jobs: usize,
 ) -> Result<Vec<Box<dyn MutantExecutor + Send>>, RunLayerError> {
     let planned = plans.to_vec();
+    let judging = judges.to_vec();
     let (to, mut told) = unbounded_channel();
     let preparing = tokio::task::spawn_blocking(move || {
-        workers::prepare(&planned, first, jobs, &mut |p| {
+        workers::prepare(&planned, first, &judging, jobs, &mut |p| {
             let _ = to.send(p);
         })
     });
     while let Some(prepared) = told.recv().await {
         match prepared {
-            Ok(preparation) => report_prepared(core, run, plans, preparation).await?,
+            Ok(preparation) => report_prepared(core, run, plans, judges, preparation).await?,
             Err(Failed { program, why }) => {
                 let fact = PreparationFailed {
                     program,
@@ -346,10 +375,12 @@ async fn report_prepared<E: Edge>(
     core: &E,
     run: &Uuid,
     plans: &[MutantPlan],
+    judges: &[Judges],
     preparation: Preparation,
 ) -> Result<(), RunLayerError> {
     let external_id = format!("program {}", preparation.program);
-    let fact = programs::report(preparation, plans);
+    let judging = Judges::of(judges, preparation.program);
+    let fact = programs::report(preparation, plans, judging);
     core.report(run_cover(run), &fact, &external_id).await?;
     Ok(())
 }

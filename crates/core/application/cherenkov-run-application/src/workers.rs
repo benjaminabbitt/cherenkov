@@ -16,6 +16,7 @@ use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Cancel, Driven, MutantExecutor, Recording};
 use coded_diagnostic::Report;
 
+use crate::layer::Judges;
 use crate::reason::Reason;
 
 /// The first, unmutated run of each test program is given this long.
@@ -145,8 +146,9 @@ struct Finished {
     executor: Box<dyn MutantExecutor + Send>,
 }
 
-/// Baseline every test program of `set` and record what its tests call,
-/// telling `report` each program's preparation, or why it could not be
+/// Baseline every test program of `set` and record what its tests call (of
+/// the plans the program judges, `judges` by program: none given, every
+/// plan), telling `report` each program's preparation, or why it could not be
 /// prepared, the moment it is done; `jobs` programs are prepared at once.
 /// The first program that cannot be prepared, or whose baseline fails (the
 /// run refuses it), ends the batch: the others are not waited out. A
@@ -160,6 +162,7 @@ struct Finished {
 pub fn prepare(
     plans: &[MutantPlan],
     set: Executors,
+    judges: &[Judges],
     jobs: usize,
     report: &mut dyn FnMut(Result<Preparation, Failed>),
 ) -> Executors {
@@ -171,6 +174,7 @@ pub fn prepare(
         return set;
     }
     let plans: Arc<[MutantPlan]> = plans.into();
+    let judges: Arc<[Judges]> = judges.into();
     let mut back: Vec<Option<Box<dyn MutantExecutor + Send>>> = Vec::new();
     back.resize_with(set.len(), || None);
     let mut pending = set.into_iter().enumerate();
@@ -179,7 +183,7 @@ pub fn prepare(
         if batch.is_empty() {
             break;
         }
-        if prepare_batch(&plans, batch, &mut back, report) {
+        if prepare_batch(&plans, &judges, batch, &mut back, report) {
             keep_unstarted(pending, &mut back);
             break;
         }
@@ -209,6 +213,7 @@ fn keep_unstarted(
 /// for the others, keeping the programs already done.
 fn prepare_batch(
     plans: &Arc<[MutantPlan]>,
+    judges: &Arc<[Judges]>,
     batch: Vec<(usize, Box<dyn MutantExecutor + Send>)>,
     back: &mut [Option<Box<dyn MutantExecutor + Send>>],
     report: &mut dyn FnMut(Result<Preparation, Failed>),
@@ -217,7 +222,8 @@ fn prepare_batch(
         batch.iter().map(|(p, e)| (*p, e.canceller())).collect();
     let (sender, done) = std::sync::mpsc::channel();
     for (program, executor) in batch {
-        spawn_preparation(program, executor, plans.clone(), sender.clone());
+        let own = Judges::of(judges, program).own(plans);
+        spawn_preparation(program, executor, own, sender.clone());
     }
     drop(sender);
     let mut failed = false;
