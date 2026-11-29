@@ -78,7 +78,11 @@ position knows which events above it are already handled.**
 7. **Follow.** The follower in the application renders the run's events
    and its mutants' decisions as they are recorded (an output projector, in
    phase 5.6). The live-runs projector, ephemeral, says when the run has
-   ended: the bus is asked whether to go on each time it is idle.
+   ended. The serve stops when its `Stop` fires, which the reports fire
+   once the live-runs projector and every watched reader (the output, the
+   verdict file) have handled the run's `RunFinished`, or the bus has given
+   up on a delivery, or the preparation aborted (`layer::Progress`). The bus
+   is never asked whether it is idle: no broker can say so.
 
 Both policies are served by the bus, none inline in the kernel, so the
 whole flow runs the same in process and distributed. Fan out, with one

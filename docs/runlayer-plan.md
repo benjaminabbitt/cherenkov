@@ -511,10 +511,12 @@ angzarr-build `2e072571`. What was done, on it:
 - the live-runs read model (`live.rs`) is one ephemeral projector over
   the runs' streams, rebuilt from the first event each serve: which runs
   are unfinished, what each owes, how each ended. It is what ends the
-  serve (the bus is asked whether to go on each time it is idle: a run that
-  has ended, or nothing served, which is a run whose mutants the bus gave
-  up on, reported as `Stalled { owed }`), and it is the piece ctxloom's
-  `PendingModel` becomes.
+  serve: `layer::Progress` fires the serve's `Stop` from the bus's reports
+  once the run has ended and every watched reader has handled its
+  `RunFinished` (`LiveRuns::ended`), or once the bus has given up on a
+  delivery (a run reported as `Stalled { owed }`). A dry run drains to the
+  stream heads (`host::drain`). It is the piece ctxloom's `PendingModel`
+  becomes.
 - a test serves, stops half way (the first bus dropped with a mutant
   running) and serves a new `Bus`, runner and model on the same store
   (`restart.test.rs`): no mutant a runner finished is run again, the one the
