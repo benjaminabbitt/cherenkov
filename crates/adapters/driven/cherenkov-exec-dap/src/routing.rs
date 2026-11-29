@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome};
+use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Driven, ExecError, MutantExecutor, Recording};
@@ -210,5 +210,41 @@ impl<E: MutantExecutor> MutantExecutor for NotRun<E> {
     }
     fn canceller(&self) -> std::sync::Arc<dyn cherenkov_run_ports::executor::Cancel> {
         self.inner.canceller()
+    }
+}
+
+/// The program of a language no executor of the run can run: it passes a
+/// baseline of nothing, records nothing, and calls each mutant it is given
+/// unsupported for having no executor. The run layer gives it the mutants
+/// of that language alone.
+pub struct NoExecutor {
+    language: String,
+}
+
+impl NoExecutor {
+    pub fn new(language: &str) -> Self {
+        NoExecutor {
+            language: language.to_string(),
+        }
+    }
+}
+
+impl MutantExecutor for NoExecutor {
+    fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
+        Ok(Observed::bare(RawOutcome::Unsupported {
+            why: Report::of(&Reason::NoExecutor {
+                language: self.language.clone(),
+            }),
+        }))
+    }
+    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        Ok(Observed::bare(RawOutcome::Exited {
+            code: 0,
+            tier: Tier::P,
+            wall: std::time::Duration::ZERO,
+        }))
+    }
+    fn describe(&self) -> Option<String> {
+        Some(format!("no executor for {}", self.language))
     }
 }
