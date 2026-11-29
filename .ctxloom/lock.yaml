@@ -25,6 +25,10 @@ bundles:
     url: https://github.com/benjaminabbitt/ctxloom-personal
     requested_version: ac225d56c8cce22bd5401defc0c3098656c68516
     kind: sha
+  ctxloom+git://github.com/benjaminabbitt/ctxloom-personal//bundles/jobserver:
+    sha: 9de5ca93ddd1e6e277b8b9ca56507986e4f7c196
+    url: https://github.com/benjaminabbitt/ctxloom-personal
+    kind: branch
   ctxloom+git://github.com/benjaminabbitt/ctxloom-personal//bundles/just:
     sha: ac225d56c8cce22bd5401defc0c3098656c68516
     url: https://github.com/benjaminabbitt/ctxloom-personal

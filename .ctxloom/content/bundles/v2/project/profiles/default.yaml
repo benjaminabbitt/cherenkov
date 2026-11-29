@@ -9,6 +9,7 @@ bundles:
   - ctxloom+git://github.com/ctxloom/ctxloom-default//bundles/sequential-thinking
   - ctxloom+git://github.com/ctxloom/ctxloom-default//bundles/taskloom
   - ctxloom+git://github.com/ctxloom/ctxloom-default//bundles/ltk
+  - ctxloom+git://github.com/benjaminabbitt/ctxloom-personal//bundles/jobserver
   - ctxloom+git://github.com/ctxloom/ctxloom-default//bundles/reprise
   - ctxloom+git://github.com/ctxloom/ctxloom-default//bundles/testing
   - ctxloom+git://github.com/ctxloom/ctxloom-default//bundles/git
