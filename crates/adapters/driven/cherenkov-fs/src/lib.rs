@@ -10,7 +10,7 @@ use cherenkov_mutation::profile::Profile;
 use cherenkov_mutation::syntax::LanguageId;
 use cherenkov_run_ports::source::SourceReader;
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use walkdir::WalkDir;
+use ignore::{DirEntry, WalkBuilder};
 
 struct LanguageFiles {
     extensions: Vec<String>,
@@ -61,6 +61,48 @@ impl FsSourceReader {
     }
 }
 
+impl LanguageFiles {
+    /// Whether `path` (relative to the root) has one of the language's
+    /// extensions and no exclude glob removes it.
+    fn wants(&self, path: &Path) -> bool {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default();
+        self.extensions.iter().any(|x| x == ext) && !self.exclude.is_match(path)
+    }
+}
+
+impl FsSourceReader {
+    fn relative(&self, path: &Path) -> PathBuf {
+        path.strip_prefix(&self.root)
+            .map(Path::to_path_buf)
+            .unwrap_or_default()
+    }
+
+    /// The project's entries that no ignore file removes (`.gitignore`,
+    /// `.ignore`, git's `info/exclude` and global excludes, and those of the
+    /// root's parents), with the directories an exclude glob removes
+    /// entirely pruned. Ignore files count with or without a `.git`
+    /// directory (`require_git(false)`, as ripgrep's `--no-require-git`): a
+    /// project that is not (yet) a repository, or a copy of one, plans the
+    /// files it would as one. Hidden directories are walked, `.git`'s not.
+    fn walk(&self, files: &LanguageFiles) -> impl Iterator<Item = Result<DirEntry, ignore::Error>> {
+        let (root, exclude) = (self.root.clone(), files.exclude.clone());
+        WalkBuilder::new(&self.root)
+            .follow_links(false)
+            .hidden(false)
+            .require_git(false)
+            .filter_entry(move |e| {
+                let relative = e.path().strip_prefix(&root).unwrap_or(Path::new(""));
+                e.depth() == 0
+                    || !e.file_type().is_some_and(|t| t.is_dir())
+                    || (e.file_name() != ".git" && !exclude.is_match(relative.join(DIR_PROBE)))
+            })
+            .build()
+    }
+}
+
 impl SourceReader for FsSourceReader {
     fn list(&self, lang: &LanguageId) -> io::Result<Vec<PathBuf>> {
         let files = self.languages.get(lang).ok_or_else(|| {
@@ -69,32 +111,20 @@ impl SourceReader for FsSourceReader {
                 format!("no profile for language {lang}"),
             )
         })?;
-        let rel = |p: &Path| {
-            p.strip_prefix(&self.root)
-                .map(Path::to_path_buf)
-                .unwrap_or_default()
-        };
         let mut out = Vec::new();
-        let walk = WalkDir::new(&self.root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| {
-                // Prune directories an exclude glob removes entirely (target/, vendor/, ...).
-                e.depth() == 0
-                    || !e.file_type().is_dir()
-                    || !files.exclude.is_match(rel(e.path()).join(DIR_PROBE))
-            });
-        for entry in walk {
-            let entry = entry?;
-            if !entry.file_type().is_file() {
+        for entry in self.walk(files) {
+            let entry = match entry {
+                Ok(entry) => entry,
+                // An ignore file with a line that is no pattern says so as an
+                // error of its own; the files are still listed.
+                Err(e) if e.io_error().is_none() => continue,
+                Err(e) => return Err(io::Error::other(e)),
+            };
+            if !entry.file_type().is_some_and(|t| t.is_file()) {
                 continue;
             }
-            let path = rel(entry.path());
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .unwrap_or_default();
-            if files.extensions.iter().any(|x| x == ext) && !files.exclude.is_match(&path) {
+            let path = self.relative(entry.path());
+            if files.wants(&path) {
                 out.push(path);
             }
         }

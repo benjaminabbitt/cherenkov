@@ -1,0 +1,22 @@
+  ck-only src/metrics/lang/rust.rs 307 1 fn-value return-default "\"\"" [force-return] 'node.utf8_text(src.as_bytes()).unwrap_or_default()' '""'
+  ck-only src/metrics/lang/python.rs 141 16 ror eval-branch "def.kind() == \"function_definition\"" [call] '!=' '=='
+  ck-only src/metrics/layers_report.rs 116 1 fn-value return-default "vec![Default::default()]" [force-return] 'cochange\n        .pairs\n        .iter()\n        .filter(|p| {\n            Lang::from_path(Path::new(&p.a)) == Some(lang)\n                && Lang::from_path(Path::new(&p.b)) == Some(lang)\n        })\n        .map(|p| LayerPair {\n            a: resolve::node_name(lang, Path::new(&p.a), root),\n            b: resolve::node_name(lang, Path::new(&p.b), root),\n            weight: f64::from(p.support),\n        })\n        .collect()' 'vec![Default::default()]'
+  ck-only src/metrics/graph.rs 216 9 aor eval-return "reachable_pairs as f64 / (n as u64 + n as u64) as f64" [force-return] '*' '+'
+  ('CaughtMutant', 'killed') 11
+  ('CaughtMutant', 'unsupported') 1
+  ('MissedMutant', 'unsupported') 1
+  ('Unviable', 'unviable') 1
+   Unviable | unviable does-not-compile | src/metrics/cohesion.rs:42:5: replace analyze -> CohesionFinding with Default::default()
+   CaughtMutant | killed  | src/metrics/cohesion.rs:43:22: replace < with <= in analyze
+   CaughtMutant | killed  | src/metrics/cohesion.rs:43:22: replace < with == in analyze
+   CaughtMutant | killed  | src/metrics/cohesion.rs:43:22: replace < with > in analyze
+   CaughtMutant | killed  | src/metrics/cohesion.rs:59:18: replace != with == in find
+   CaughtMutant | killed  | src/metrics/cohesion.rs:59:5: replace find -> usize with 0
+   CaughtMutant | killed  | src/metrics/cohesion.rs:59:5: replace find -> usize with 1
+   CaughtMutant | killed  | src/metrics/cohesion.rs:66:5: replace union with ()
+   CaughtMutant | killed  | src/metrics/cohesion.rs:67:11: replace != with == in union
+   CaughtMutant | killed  | src/metrics/cohesion.rs:74:5: replace components -> u32 with 0
+   CaughtMutant | killed  | src/metrics/cohesion.rs:74:5: replace components -> u32 with 1
+   MissedMutant | unsupported no-patch-rule | src/metrics/cohesion.rs:82:21: replace + with * in components
+   CaughtMutant | unsupported no-breakpoint-site | src/metrics/cohesion.rs:82:21: replace + with - in components
+   CaughtMutant | killed  | src/metrics/cohesion.rs:99:66: replace == with != in components

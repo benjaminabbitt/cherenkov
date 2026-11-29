@@ -16,6 +16,7 @@ pub mod layouts;
 pub mod libtest;
 pub mod lines;
 pub mod load;
+mod manifest_paths;
 pub mod native;
 pub mod progress;
 pub mod reason;

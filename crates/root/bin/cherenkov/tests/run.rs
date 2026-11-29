@@ -1127,9 +1127,9 @@ fn test_run_without_the_viability_check_says_it_is_disabled() {
 
 #[test]
 #[ignore = "slow: needs gdb and cargo"]
-fn test_run_whose_viability_check_cannot_copy_its_workspace_says_skipped_with_the_cause_s_code() {
-    // A path dependency outside the workspace: the check builds a scratch
-    // copy of the workspace, which does not hold it.
+fn test_run_of_a_workspace_with_a_path_dependency_outside_it_says_the_viability_check_ran() {
+    // A path dependency outside the workspace: the check's scratch copy of
+    // the workspace does not hold it, so its manifests name it by absolute path.
     let dir = test_dir::TestDir::new("cherenkov-viability-skipped");
     let write = |path: &str, text: &str| {
         let at = dir.join(path);
@@ -1161,13 +1161,8 @@ fn test_run_whose_viability_check_cannot_copy_its_workspace_says_skipped_with_th
         String::from_utf8_lossy(&out.stderr)
     );
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("viability-skipped"), "{stderr}");
+    assert!(!stderr.contains("viability-skipped"), "{stderr}");
     let finished = finished_of(&out.stdout);
-    assert_eq!(finished["viability"], "skipped", "{finished}");
-    let reason = finished["viability_reason"].as_str().unwrap();
-    assert!(reason.starts_with("cherenkov-exec-dap-"), "{reason}");
-    assert!(
-        stderr.contains(reason),
-        "the notice's cause carries the same code: {stderr}"
-    );
+    assert_eq!(finished["viability"], "ran", "{finished}");
+    assert_eq!(finished["viability_reason"], Value::Null);
 }

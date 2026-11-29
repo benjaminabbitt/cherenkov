@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::error::Toolchain;
+pub use crate::manifest_paths::absolutise_paths;
 use crate::progress::{Compiling, NOTICE_INTERVAL, output_streaming};
 use crate::reason::Reason;
 use crate::toolchain::CargoBuild;
@@ -349,7 +350,7 @@ fn sync_tree(from: &Path, to: &Path, skip: &[PathBuf]) -> std::io::Result<()> {
 /// `path` with links and `..` resolved as far as it exists, and the rest
 /// (not yet created) normalised lexically, so that every spelling of one
 /// directory compares equal.
-fn resolved(path: &Path) -> PathBuf {
+pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut missing = Vec::new();
     let mut at = path.to_path_buf();
     let mut base = loop {
@@ -617,6 +618,7 @@ pub fn check(
     let tree = scratch.join("tree");
     let _tree_guard = TreeGuard(tree.clone());
     sync_tree(workspace, &tree, &skip).map_err(io_error)?;
+    crate::manifest_paths::absolutise_tree(workspace, &tree).map_err(io_error)?;
     let mut rustc = Rustc {
         cargo,
         root,

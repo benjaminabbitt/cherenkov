@@ -620,14 +620,22 @@ fn target_libdir(toolchain: Option<&str>) -> Option<PathBuf> {
 /// The toolchain rustup chooses in `dir` (`rust-toolchain.toml`, an
 /// override, or the default); `None` without rustup.
 pub fn rustup_toolchain(dir: &Path) -> Option<String> {
-    let out = Command::new("rustup")
+    rustup_toolchain_by(Path::new("rustup"), dir)
+}
+
+/// The toolchain `rustup` (a program) says is active in `dir`: the first word
+/// of what it prints, and only when it succeeded.
+pub fn rustup_toolchain_by(rustup: &Path, dir: &Path) -> Option<String> {
+    let out = Command::new(rustup)
         .args(["show", "active-toolchain"])
         .current_dir(dir)
         .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let name = text.split_whitespace().next()?;
-    (out.status.success() && !name.is_empty()).then(|| name.to_string())
+        .ok()
+        .filter(|out| out.status.success())?;
+    String::from_utf8_lossy(&out.stdout)
+        .split_whitespace()
+        .next()
+        .map(String::from)
 }
 
 /// The root of `dir`'s Cargo workspace and its members' crate names (each
