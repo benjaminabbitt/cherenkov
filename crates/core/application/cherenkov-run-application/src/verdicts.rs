@@ -20,7 +20,7 @@ use angzarr_embedded::angzarr_router::hpb::{ProjectRequest, ProjectResponse};
 use cherenkov_run_domain::events::{RunEvent, run_event};
 use cherenkov_run_domain::{MutantDecided, RunStatus};
 use cherenkov_run_ports::Report;
-use cherenkov_run_wire::output::VerdictLine;
+use cherenkov_run_wire::output::{Origin, VerdictLine};
 
 use crate::error::RunLayerError;
 use crate::policies::handler_error;
@@ -69,6 +69,8 @@ fn line_of(decided: MutantDecided) -> Option<VerdictLine> {
         original: planned.original,
         mutated: planned.mutated,
         killed_by: killers.into_iter().collect(),
+        // The run's own fact, which the file's writer says: no stream holds it.
+        origin: Origin::Unspecified.into(),
     })
 }
 

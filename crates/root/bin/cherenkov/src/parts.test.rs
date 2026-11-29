@@ -29,6 +29,7 @@ fn part(language: &str, ids: &[&str], programs: usize) -> Part {
                 .map(|_| Box::new(Idle) as Box<dyn MutantExecutor + Send>)
                 .collect()
         }),
+        viability: Standing::not_applicable(),
         _scratch: None,
     }
 }
@@ -58,4 +59,33 @@ fn test_each_program_judges_the_plans_of_its_own_language_only() {
         [vec!["g1"], vec!["r1", "r2"], vec!["r1", "r2"]]
             .map(|ids| ids.into_iter().map(String::from).collect::<Vec<_>>())
     );
+}
+
+fn skipped_rust() -> Part {
+    Part {
+        viability: Standing {
+            viability: Viability::Skipped,
+            reason: Some("a-code".to_string()),
+        },
+        ..part("rust", &["r1"], 1)
+    }
+}
+
+#[test]
+fn test_the_run_s_viability_is_its_rust_part_s_beside_a_go_part() {
+    let parts = [part("go", &["g1"], 1), skipped_rust()];
+    assert_eq!(
+        viability_of(&parts),
+        Standing {
+            viability: Viability::Skipped,
+            reason: Some("a-code".to_string())
+        }
+    );
+}
+
+#[test]
+fn test_the_run_s_viability_is_not_applicable_with_no_rust_part() {
+    let parts = [part("go", &["g1"], 1), part("python", &["p1"], 1)];
+    assert_eq!(viability_of(&parts), Standing::not_applicable());
+    assert_eq!(viability_of(&[]), Standing::not_applicable());
 }

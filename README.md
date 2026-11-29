@@ -218,6 +218,12 @@ recorded, so `--in-diff` on a large workspace costs about what the diff
 touches. Each phase's wall time is written to stderr (`cherenkov: phase
 build: 0.3 s`, `viability check`, `preparation and recording`, `mutants`).
 
+Each mutant says why it is in the run (`origin`: `diff-line`,
+`changed-test` or `selection`) and `run.finished` says whether the viability
+check ran (`viability`: `ran`, `skipped` with its reason's code,
+`not-applicable` or `disabled`), so a gate sees a skipped check without
+reading stderr.
+
 Output is a stream of events, each written as it happens
 (`docs/output-events.md`): JSON Lines when stdout is not a terminal, text
 on one (`--format json|text` chooses). `plan` is the dry run: the run

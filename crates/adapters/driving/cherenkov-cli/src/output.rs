@@ -22,7 +22,7 @@ use cherenkov_run_application::verdicts::VerdictFile;
 use cherenkov_run_wire::names;
 use cherenkov_run_wire::output::VerdictLine;
 use cherenkov_run_wire::output::{
-    Decided, Document, Finished, OperatorSet, Prepared, Started, document::Event,
+    Decided, Document, Finished, OperatorSet, Origin, Prepared, Started, Viability, document::Event,
 };
 use cherenkov_run_wire::{KilledBy, PlannedMutant};
 use cherenkov_run_wire::{RunStatus, Selection, Verdict};
@@ -105,6 +105,13 @@ impl JsonVerdictFile {
         self
     }
 
+    /// Why the mutant of `line` is in the run: the diff's own lines, or the
+    /// changed tests' expansion, for an `--in-diff` run; the selection
+    /// otherwise.
+    fn origin_of(&self, line: &VerdictLine) -> Origin {
+        origin(self.own.as_ref(), &line.id)
+    }
+
     /// Whether the file has a line for `line`.
     fn lists(&self, line: &VerdictLine) -> bool {
         match &self.own {
@@ -124,7 +131,11 @@ impl VerdictFile for JsonVerdictFile {
     fn write(&self, lines: &[VerdictLine]) -> Result<(), Report> {
         let mut text = String::new();
         for line in lines.iter().filter(|l| self.lists(l)) {
-            text.push_str(&serde_json::to_string(line).map_err(|e| self.unwritable(&e))?);
+            let line = VerdictLine {
+                origin: self.origin_of(line).into(),
+                ..line.clone()
+            };
+            text.push_str(&serde_json::to_string(&line).map_err(|e| self.unwritable(&e))?);
             text.push('\n');
         }
         if let Some(dir) = self.path.parent() {
@@ -227,6 +238,92 @@ impl Sink for InDiff {
                     skipped: self.skipped,
                 });
             }
+            _ => self.inner.document(doc),
+        }
+    }
+}
+
+/// Why the mutant `id` is in a run: with no diff (`own` is none) its
+/// selection put it there; with one, a mutant of the diff's own lines
+/// (`own`) is `diff-line` and every other is the changed tests' expansion.
+fn origin(own: Option<&BTreeSet<String>>, id: &str) -> Origin {
+    match own {
+        None => Origin::Selection,
+        Some(own) if own.contains(id) => Origin::DiffLine,
+        Some(_) => Origin::ChangedTest,
+    }
+}
+
+/// The sink that says, in each `mutant.planned` and `mutant.decided`, why
+/// the mutant is in the run. The run layer does not know: a mutant's stream
+/// is shared by every run that plans it, and the diff is the program's
+/// argument, so the program that prints the run says it. Every other
+/// document goes on unchanged.
+pub struct Origins {
+    inner: Box<dyn Sink>,
+    own: Option<BTreeSet<String>>,
+}
+
+impl Origins {
+    /// The sink of a run whose mutants are those of `own`, the ids on the
+    /// diff's own lines, when the run has a diff, and the selection's
+    /// otherwise.
+    pub fn new(inner: Box<dyn Sink>, own: Option<BTreeSet<String>>) -> Self {
+        Origins { inner, own }
+    }
+
+    fn origin_of(&self, id: Option<&PlannedMutant>) -> i32 {
+        origin(self.own.as_ref(), id.map_or("", |m| m.id.as_str())).into()
+    }
+}
+
+impl Sink for Origins {
+    fn document(&mut self, doc: &Document) {
+        let event = match &doc.event {
+            Some(Event::Planned(p)) => Event::Planned(cherenkov_run_wire::output::Planned {
+                origin: self.origin_of(p.mutant.as_ref()),
+                ..p.clone()
+            }),
+            Some(Event::Decided(d)) => Event::Decided(Decided {
+                origin: self.origin_of(d.mutant.as_ref()),
+                ..d.clone()
+            }),
+            _ => return self.inner.document(doc),
+        };
+        self.inner.document(&Document { event: Some(event) });
+    }
+}
+
+/// The sink that says, in `run.finished`, whether the viability check (rustc
+/// asked which mutants cannot compile) ran, and the code of what stopped it
+/// when it was skipped. Only the program knows: a skipped check is a notice,
+/// not an event of the run. Every other document goes on unchanged.
+pub struct ViabilityCheck {
+    inner: Box<dyn Sink>,
+    viability: Viability,
+    reason: Option<String>,
+}
+
+impl ViabilityCheck {
+    pub fn new(inner: Box<dyn Sink>, viability: Viability, reason: Option<String>) -> Self {
+        ViabilityCheck {
+            inner,
+            viability,
+            reason,
+        }
+    }
+}
+
+impl Sink for ViabilityCheck {
+    fn document(&mut self, doc: &Document) {
+        match &doc.event {
+            Some(Event::Finished(f)) => self.inner.document(&Document {
+                event: Some(Event::Finished(Finished {
+                    viability: self.viability.into(),
+                    viability_reason: self.reason.clone(),
+                    ..f.clone()
+                })),
+            }),
             _ => self.inner.document(doc),
         }
     }
@@ -355,7 +452,12 @@ pub fn render(
         Some(Event::Planned(p)) if listed == Listed::Planned => {
             let mutant = p.mutant.clone().unwrap_or_default();
             (
-                vec![format!("{} {}", site(&mutant), mutant.description)],
+                vec![format!(
+                    "{} {}{}",
+                    site(&mutant),
+                    mutant.description,
+                    origin_note(p.origin())
+                )],
                 Vec::new(),
             )
         }
@@ -379,6 +481,15 @@ fn site(m: &PlannedMutant) -> String {
     )
 }
 
+/// ` (diff-line)` or ` (changed-test)`: what an `--in-diff` run says of why
+/// a mutant is in it. A selection is the run's default and goes unsaid.
+fn origin_note(origin: Origin) -> String {
+    match origin {
+        Origin::DiffLine | Origin::ChangedTest => format!(" ({})", names::origin(origin.into())),
+        Origin::Unspecified | Origin::Selection => String::new(),
+    }
+}
+
 /// A decided mutant's line and its details: what it changed, who killed
 /// it or ran it unnoticed, why it was not run, and how long it took.
 fn decided(d: &Decided) -> Vec<String> {
@@ -388,9 +499,10 @@ fn decided(d: &Decided) -> Vec<String> {
         .map(|t| format!(" {}", names::tier(t)))
         .unwrap_or_default();
     let mut lines = vec![format!(
-        "{} {}{tier}",
+        "{} {}{tier}{}",
         site(&mutant),
-        names::verdict(d.verdict)
+        names::verdict(d.verdict),
+        origin_note(d.origin())
     )];
     if let (Some(original), Some(mutated)) = (
         Some(mutant.original.as_str()).filter(|s| !s.contains('\n')),
@@ -484,9 +596,23 @@ fn finished(f: &Finished, started: Option<&Started>) -> String {
         (languages_of(&s.operators), s.mutants)
     });
     format!(
-        "{language}: {mutants} mutants; {}{accepted}",
-        counts.join(", ")
+        "{language}: {mutants} mutants; {}{accepted}{}",
+        counts.join(", "),
+        viability_note(f)
     )
+}
+
+/// `; viability check skipped: <code>` or `; viability check disabled`: a
+/// check that did not run, which a reader of the counts would not know.
+fn viability_note(f: &Finished) -> String {
+    match f.viability() {
+        Viability::Skipped => format!(
+            "; viability check skipped: {}",
+            f.viability_reason.as_deref().unwrap_or("unknown")
+        ),
+        Viability::Disabled => "; viability check disabled".to_string(),
+        Viability::Unspecified | Viability::Ran | Viability::NotApplicable => String::new(),
+    }
 }
 
 /// The languages of a run's operator sets, each once, comma-joined.
