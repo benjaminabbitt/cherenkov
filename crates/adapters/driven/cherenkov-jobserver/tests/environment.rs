@@ -42,7 +42,9 @@ fn child_reports_the_workers_at_once() {
         Ok(None) => "none".to_string(),
         Err(_) => "unusable".to_string(),
     };
-    println!("SAID {said}");
+    // On stderr, which libtest never prefixes with its own `test ... ` line
+    // (it does on stdout when it runs one test thread).
+    eprintln!("SAID {said}");
 }
 
 /// What a child says when it is started with `configure`d.
@@ -60,7 +62,7 @@ fn child_says(configure: impl FnOnce(&mut Command)) -> String {
         .env_remove("MFLAGS");
     configure(&mut command);
     let out = command.output().unwrap();
-    String::from_utf8_lossy(&out.stdout)
+    String::from_utf8_lossy(&out.stderr)
         .lines()
         .find_map(|l| l.strip_prefix("SAID ").map(String::from))
         .unwrap_or_else(|| panic!("the child said nothing: {out:?}"))
