@@ -7,12 +7,14 @@
 //! mutants once they are handed on, and both policies move the work between
 //! the run and its mutants, until the run ends.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use angzarr_embedded::angzarr_bus::Outcome;
 use angzarr_embedded::v1::Uuid;
+use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::MutantExecutor;
 use cherenkov_run_ports::{Edge, Listing, Serving, Subscriptions};
@@ -49,6 +51,31 @@ pub struct Settings {
 pub struct Workers {
     pub sets: Vec<Vec<Box<dyn MutantExecutor + Send>>>,
     pub jobs: usize,
+    /// Which mutants each program judges, by the program's index; none
+    /// given: every program judges every mutant.
+    pub judges: Vec<Judges>,
+}
+
+/// Which mutants a test program judges. A program that does not judge a
+/// mutant is never run with it: the run records the mutant as not called
+/// by it, under any selection of tests, so the routing is on the run's
+/// stream and survives a resume.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Judges {
+    /// Every mutant.
+    Every,
+    /// Only the mutants of these ids.
+    Only(Arc<BTreeSet<MutantId>>),
+}
+
+impl Judges {
+    /// Whether the program judges the mutant of `id`.
+    pub fn judges(&self, id: &MutantId) -> bool {
+        match self {
+            Judges::Every => true,
+            Judges::Only(ids) => ids.contains(id),
+        }
+    }
 }
 
 /// What a started run came to: which run it was, how it ended, and whether
@@ -62,6 +89,22 @@ pub struct Started {
 }
 
 impl Workers {
+    /// Workers over `sets`, one executor per test program in each, `jobs`
+    /// programs prepared at once; every program judges every mutant.
+    pub fn new(sets: Vec<Vec<Box<dyn MutantExecutor + Send>>>, jobs: usize) -> Workers {
+        Workers {
+            sets,
+            jobs,
+            judges: Vec::new(),
+        }
+    }
+
+    /// The same workers, each program judging only what `judges` says (one
+    /// for each program, in order).
+    pub fn judging(self, judges: Vec<Judges>) -> Workers {
+        Workers { judges, ..self }
+    }
+
     /// How many test programs each worker drives.
     fn programs(&self) -> usize {
         self.sets.first().map_or(0, Vec::len)
@@ -167,7 +210,11 @@ async fn work<C: Serving + 'static>(
     live: &LiveRuns,
     readers: Readers,
 ) -> Result<(), RunLayerError> {
-    let Workers { mut sets, jobs } = workers;
+    let Workers {
+        mut sets,
+        jobs,
+        judges: _,
+    } = workers;
     if sets.is_empty() {
         return Err(RunLayerError::Workers {
             program: None,

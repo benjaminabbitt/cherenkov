@@ -118,10 +118,7 @@ fn settings() -> Settings {
 fn workers(runs: &Arc<AtomicUsize>) -> Workers {
     let set =
         || -> Vec<Box<dyn MutantExecutor + Send>> { vec![Box::new(Fake { runs: runs.clone() })] };
-    Workers {
-        sets: vec![set(), set()],
-        jobs: 2,
-    }
+    Workers::new(vec![set(), set()], 2)
 }
 
 /// The mutant ids of the decisions a run recorded, with their verdicts.
@@ -204,18 +201,12 @@ fn test_a_run_of_no_mutants_finishes_at_once_and_prints_it() {
 
 #[test]
 fn test_a_run_with_no_workers_or_no_test_programs_is_refused_saying_so() {
-    let none = Workers {
-        sets: Vec::new(),
-        jobs: 1,
-    };
+    let none = Workers::new(Vec::new(), 1);
     let Err(RunLayerError::Workers { cause, .. }) = run(&plans(), Some(none)).status else {
         panic!("a run with no workers");
     };
     assert_eq!(cause, Report::of(&Reason::NoWorkers));
-    let empty = Workers {
-        sets: vec![Vec::new()],
-        jobs: 1,
-    };
+    let empty = Workers::new(vec![Vec::new()], 1);
     let Err(RunLayerError::Workers { cause, .. }) = run(&plans(), Some(empty)).status else {
         panic!("a run with no test programs");
     };
@@ -237,10 +228,7 @@ impl MutantExecutor for Broken {
 
 #[test]
 fn test_a_run_whose_workers_cannot_run_fails_saying_why() {
-    let broken = Workers {
-        sets: vec![vec![Box::new(Broken)]],
-        jobs: 1,
-    };
+    let broken = Workers::new(vec![vec![Box::new(Broken)]], 1);
     let ran = run(&plans(), Some(broken));
     let Err(RunLayerError::Workers { cause, .. }) = ran.status else {
         panic!("{:?}", ran.status);
@@ -272,10 +260,7 @@ impl MutantExecutor for Panicking {
 
 #[test]
 fn test_a_preparation_that_panics_finishes_the_run_failed_and_says_so() {
-    let panicking = Workers {
-        sets: vec![vec![Box::new(Panicking)]],
-        jobs: 1,
-    };
+    let panicking = Workers::new(vec![vec![Box::new(Panicking)]], 1);
     let ran = run(&plans(), Some(panicking));
     let Err(RunLayerError::Workers { cause, .. }) = ran.status else {
         panic!("{:?}", ran.status);
@@ -354,13 +339,13 @@ fn test_each_event_is_printed_as_it_happens_while_later_work_is_still_running() 
             decided: decided.clone(),
         })
     };
-    let workers = Workers {
-        sets: vec![
+    let workers = Workers::new(
+        vec![
             vec![set("quick"), set("slow")],
             vec![set("quick"), set("slow")],
         ],
-        jobs: 2,
-    };
+        2,
+    );
     let (to, names) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -438,10 +423,7 @@ fn test_mutants_run_on_the_workers_at_once() {
             waited_out: waited_out.clone(),
         })]
     };
-    let workers = Workers {
-        sets: vec![set(), set()],
-        jobs: 2,
-    };
+    let workers = Workers::new(vec![set(), set()], 2);
     assert_eq!(
         run(&plans(), Some(workers)).status,
         Ok(Some(RunStatus::Complete))
@@ -473,10 +455,7 @@ fn test_many_workers_decide_every_mutant_once_with_no_write_racing_on_any_stream
     let runs = Arc::new(AtomicUsize::new(0));
     let set =
         || -> Vec<Box<dyn MutantExecutor + Send>> { vec![Box::new(Fake { runs: runs.clone() })] };
-    let workers = Workers {
-        sets: (0..8).map(|_| set()).collect(),
-        jobs: 2,
-    };
+    let workers = Workers::new((0..8).map(|_| set()).collect(), 2);
     let store = crate::yielding::Yielding::default();
     let ran = run_retrying(store.clone(), strict(), &plans, Some(workers));
     assert_eq!(ran.status, Ok(Some(RunStatus::Complete)));
@@ -551,10 +530,7 @@ fn test_measure_the_fan_in_s_cost_as_the_run_s_stream_grows() {
             runs: Arc::new(AtomicUsize::new(0)),
         })]
     };
-    let workers = Workers {
-        sets: (0..8).map(|_| set()).collect(),
-        jobs: 2,
-    };
+    let workers = Workers::new((0..8).map(|_| set()).collect(), 2);
     let whole = std::time::Instant::now();
     run(&plans, Some(workers)).status.unwrap();
     eprintln!(
@@ -708,10 +684,10 @@ fn test_a_run_that_has_failed_ends_while_another_program_is_still_preparing() {
             closed: closed.clone(),
         })
     };
-    let workers = Workers {
-        sets: vec![vec![set(true), set(false)], vec![set(true), set(false)]],
-        jobs: 2,
-    };
+    let workers = Workers::new(
+        vec![vec![set(true), set(false)], vec![set(true), set(false)]],
+        2,
+    );
     let (ended, result) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
         let ran = run(&plans(), Some(workers));

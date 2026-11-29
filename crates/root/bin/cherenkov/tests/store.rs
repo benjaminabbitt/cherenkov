@@ -294,10 +294,7 @@ fn populate(path: &Path, runs: usize) {
             operators: Vec::new(),
             jobs: 1,
         };
-        let workers = Workers {
-            sets: vec![Vec::new()],
-            jobs: 1,
-        };
+        let workers = Workers::new(vec![Vec::new()], 1);
         let readers = Readers::printing(Box::new(Silent));
         let started = cherenkov_wiring::start_in_file(
             path,

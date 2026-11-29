@@ -54,10 +54,7 @@ impl MutantExecutor for Counted {
 
 fn workers(ledger: &Ledger) -> Workers {
     let executor: Box<dyn MutantExecutor + Send> = Box::new(Counted(ledger.clone()));
-    Workers {
-        sets: vec![vec![executor]],
-        jobs: 1,
-    }
+    Workers::new(vec![vec![executor]], 1)
 }
 
 type Core = cherenkov_embedded_edge::EmbeddedEdge<Crashing<cherenkov_run_store::SqliteStore>>;

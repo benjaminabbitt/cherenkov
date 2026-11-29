@@ -94,10 +94,7 @@ fn workers(ledger: &Arc<Ledger>, hold: usize, gate: &Arc<Mutex<Receiver<()>>>) -
         hold,
         gate: gate.clone(),
     });
-    Workers {
-        sets: vec![vec![executor]],
-        jobs: 1,
-    }
+    Workers::new(vec![vec![executor]], 1)
 }
 
 /// The one operator set of a run.
@@ -478,10 +475,7 @@ async fn test_a_run_planned_for_one_program_is_not_the_run_of_workers_driving_tw
                 gate: gate.clone(),
             })
         };
-        Workers {
-            sets: vec![vec![program(), program()]],
-            jobs: 1,
-        }
+        Workers::new(vec![vec![program(), program()]], 1)
     };
     let ran = started(&core, &new_run(), &plans, &settings(), Some(two(&ledger))).await;
     assert!(!ran.resumed);

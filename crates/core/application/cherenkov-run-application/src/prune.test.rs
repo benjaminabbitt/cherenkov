@@ -56,10 +56,7 @@ fn settings() -> Settings {
 async fn finished(core: &Arc<Core>, plans: &[MutantPlan]) -> Uuid {
     let run = new_run();
     let executor: Box<dyn MutantExecutor + Send> = Box::new(Surviving);
-    let workers = Workers {
-        sets: vec![vec![executor]],
-        jobs: 1,
-    };
+    let workers = Workers::new(vec![vec![executor]], 1);
     let started = start(
         core,
         run.clone(),

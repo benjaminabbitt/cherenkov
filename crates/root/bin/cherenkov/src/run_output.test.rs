@@ -141,10 +141,7 @@ fn settings() -> Settings {
 fn workers(runs: &Arc<AtomicUsize>) -> Workers {
     let set =
         || -> Vec<Box<dyn MutantExecutor + Send>> { vec![Box::new(Fake { runs: runs.clone() })] };
-    Workers {
-        sets: vec![set(), set()],
-        jobs: 2,
-    }
+    Workers::new(vec![set(), set()], 2)
 }
 
 /// Every line of `out`, parsed: each must be one JSON document.
@@ -253,10 +250,7 @@ impl MutantExecutor for Broken {
 
 #[test]
 fn test_a_run_whose_workers_cannot_run_fails_saying_why() {
-    let broken = Workers {
-        sets: vec![vec![Box::new(Broken)]],
-        jobs: 1,
-    };
+    let broken = Workers::new(vec![vec![Box::new(Broken)]], 1);
     let out = Shared::default();
     let error = run(
         MemoryStore::new(),
@@ -392,13 +386,13 @@ fn test_each_event_is_written_as_it_happens_while_later_work_is_still_running() 
             decided: decided.clone(),
         })
     };
-    let workers = Workers {
-        sets: vec![
+    let workers = Workers::new(
+        vec![
             vec![set("quick"), set("slow")],
             vec![set("quick"), set("slow")],
         ],
-        jobs: 2,
-    };
+        2,
+    );
     let (to, lines) = std::sync::mpsc::channel();
     let running = std::thread::spawn(move || {
         run(
