@@ -1548,8 +1548,13 @@ impl<L: Launcher> MutantExecutor for TierPExecutor<L> {
     }
 
     fn close_session(&mut self) {
-        // Dropping the session ends GDB and the program under it.
+        // Dropping the session ends GDB and the program under it. The
+        // line table and layouts read of the binary are as large as a
+        // session's own memory: they are read again when the program is.
+        // (The load offset is a word, and stays.)
         self.session = None;
+        self.rows.take();
+        self.layouts.take();
     }
 
     fn canceller(&self) -> Arc<dyn Cancel> {
@@ -2068,6 +2073,22 @@ mod tests {
         fn binary(&self) -> Option<&Path> {
             Some(&self.0)
         }
+    }
+
+    #[test]
+    fn test_closing_a_session_frees_the_line_table_the_executor_read() {
+        // The rows of a large binary are hundreds of megabytes: an executor
+        // whose session is closed must not keep them until its program is
+        // asked for again.
+        let binary = std::env::current_exe().unwrap();
+        let mut executor = TierPExecutor::new(BinaryOnly::new(binary), Isa::amd64());
+        assert!(!executor.line_rows().is_empty(), "the test binary has rows");
+        executor.close_session();
+        assert!(
+            executor.rows.get().is_none(),
+            "the line table outlived the session"
+        );
+        assert!(!executor.line_rows().is_empty(), "it is read again on use");
     }
 
     /// Instructions at the first rows of this crate's `native.rs` in the
