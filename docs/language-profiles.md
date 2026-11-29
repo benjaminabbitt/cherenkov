@@ -64,7 +64,7 @@ Contents:
  MutantPlan { id, operator, mutation, action, edit, site, requires, operands,
               original, mutated }
    |                                          `cherenkov plan` stops here
-   |  --in-diff filter; for Rust, only files a non-test build compiles
+   |  --in-diff filter; for Rust, only files the test run's non-test crates compile
    v
  MutantExecutor (port, in cherenkov-mutation)
    = TierPExecutor<L: Launcher> in cherenkov-exec-dap, one per test program

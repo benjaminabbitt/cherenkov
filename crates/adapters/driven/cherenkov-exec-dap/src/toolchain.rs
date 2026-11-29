@@ -369,9 +369,12 @@ pub fn cargo_workspace_prefix(cargo: &Path, dir: &Path) -> Result<PathBuf, ExecE
 }
 
 /// The Rust source files of the code under test in `dir`'s package: what
-/// a non-test build compiles, from rustc's dep-info (`cargo check`). Modules
-/// that exist only under `cfg(test)`, inline or in their own file, are not
-/// in it. Absolute paths, under `dir` only.
+/// the non-test builds of a test run compile, from rustc's dep-info
+/// (`cargo check --all-targets`, which resolves features as `cargo test`
+/// does: a dev-dependency's features, a package's own among them, are on).
+/// Modules that exist only under `cfg(test)`, inline or in their own file,
+/// are not in it, and neither are integration tests, examples and
+/// benchmarks. Absolute paths, under `dir` only.
 pub fn rust_code_files(cargo: &Path, dir: &Path) -> Result<Vec<PathBuf>, ExecError> {
     rust_code_files_with(cargo, dir, &[], &mut |_| {})
 }
@@ -385,7 +388,7 @@ pub fn rust_code_files_with(
 ) -> Result<Vec<PathBuf>, ExecError> {
     let output = output_streaming(
         Command::new(cargo)
-            .args(["check", "--message-format=json"])
+            .args(["check", "--all-targets", "--message-format=json"])
             .args(cargo_args)
             .current_dir(dir),
         NOTICE_INTERVAL,
@@ -418,7 +421,7 @@ pub fn rust_code_files_with(
     for message in String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|m| m["reason"] == "compiler-artifact" && m["profile"]["test"] == false)
+        .filter(is_code_artifact)
     {
         let filenames: Vec<String> = message["filenames"]
             .as_array()
@@ -444,6 +447,27 @@ pub fn rust_code_files_with(
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// Whether a cargo message is the non-test build of a crate's own code: a
+/// library, a binary, a proc-macro or a build script. A test target's
+/// artifact and an example's or benchmark's are not code under test.
+fn is_code_artifact(message: &Value) -> bool {
+    const CODE: [&str; 8] = [
+        "lib",
+        "rlib",
+        "dylib",
+        "cdylib",
+        "staticlib",
+        "proc-macro",
+        "bin",
+        "custom-build",
+    ];
+    message["reason"] == "compiler-artifact"
+        && message["profile"]["test"] == false
+        && message["target"]["kind"]
+            .as_array()
+            .is_some_and(|kinds| kinds.iter().any(|k| CODE.iter().any(|c| k == c)))
 }
 
 /// The dep-info file rustc writes beside a crate's metadata

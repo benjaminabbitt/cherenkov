@@ -278,8 +278,9 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
     let (root, tools) = (asked.root, asked.tools);
     let gdb = find_tool(tools.gdb.as_deref(), "gdb")?;
     let cargo = find_tool(tools.cargo.as_deref(), "cargo")?;
-    // The code under test is what a non-test build compiles: test modules,
-    // inline or in their own files, are never mutated.
+    // The code under test is what the test run's non-test crates compile (a
+    // dev-dependency's features on): test modules, inline or in their own
+    // files, and integration tests are never mutated.
     let code = rust_code_files_with(&cargo, root, &tools.cargo_args, &mut |c| {
         say_compiling(asked.say, c)
     })

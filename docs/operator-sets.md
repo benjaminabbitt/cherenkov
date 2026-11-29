@@ -209,7 +209,7 @@ Known divergences, all listed in the set's `pending`:
   `cherenkov plan` plans every file under the directory, so it lists those
   files (3112 extra mutants on angzarr-embedded) and non-member crates
   (`fixtures/`, `spikes/` here). `cherenkov run` mutates only what a
-  non-test build compiles (rustc's dep-info, design section 4.11), so on
+  test run's non-test crates compile (rustc's dep-info, design section 4.11), so on
   ctxloom's `deps` it runs exactly cargo-mutants' 305 mutants.
 - **Let chains.** cargo-mutants swaps `&&` to `||` inside `if a && let
   P = b`; that mutant never compiles. tree-sitter parses a let chain as its

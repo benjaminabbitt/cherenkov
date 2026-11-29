@@ -202,7 +202,7 @@ project chooses in `.cargo/mutants.toml`: `features = ["a", "b"]`,
 `all_features = true` and `no_default_features = true` become `--features a,b`,
 `--all-features` and `--no-default-features` on every cargo call, beside
 `additional_cargo_args` and the command line's `--cargo-arg` (all apply). A mutant
-in a file the build does not compile (its feature or cfg is off) is decided
+in a file no test build compiles (its feature or cfg is off, dev-dependency features counted) is decided
 `unsupported` with the reason code `not-in-build`, never dropped silently.
 
 ### Which tests judge a mutant (Rust workspaces)

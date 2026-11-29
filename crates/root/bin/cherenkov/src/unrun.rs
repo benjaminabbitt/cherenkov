@@ -1,6 +1,6 @@
 //! The planned mutants no test program can observe, which are decided
 //! unsupported without being run (`routing::NotRun`): those in a file the
-//! build does not compile (a cfg or a cargo feature is off, `not-in-build`),
+//! tests' build does not compile (a cfg or a cargo feature is off, `not-in-build`),
 //! and those of code that runs inside rustc (`compile-time-code`): a build
 //! script always, and a proc-macro crate unless its own tests are among the
 //! tests that judge, since a program of another package never runs that code

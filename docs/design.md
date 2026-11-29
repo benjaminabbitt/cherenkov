@@ -766,10 +766,19 @@ coverage tool and reports no coverage.
    `--skip-test NAME` (repeatable; `skip_test` in `.cargo/mutants.toml`)
    leaves named tests out of the baseline and every mutant (libtest
    `--skip` with `--exact`, `-test.skip`), and the run says which on stderr.
-2. **The code they drive.** The code under test is what a non-test build
-   compiles: for Rust, the sources rustc's dep-info lists for `cargo check`
-   (`toolchain::rust_code_files`). Test modules, inline or in their own
-   `#[path]` files, are never mutated. Before the mutants run, one recording
+2. **The code they drive.** The code under test is what the test run's
+   builds compile of the crates' own code: for Rust, the sources rustc's
+   dep-info lists for the library, binary, proc-macro and build-script
+   artifacts of `cargo check --all-targets` (`toolchain::rust_code_files`).
+   Cargo resolves features for that one invocation as `cargo test` does, so
+   a dev-dependency's features count (a package that dev-depends on itself
+   with a feature has that feature's files in the code, though a plain
+   `cargo check` leaves them out). A file no test program compiles is
+   `not-in-build`. Test modules, inline or in their own `#[path]` files,
+   integration tests, examples and benchmarks are never code: only the
+   non-test artifacts of library-like and binary targets are read, so what
+   exists only under `cfg(test)` is absent. A build script is in the list and
+   is classified `compile-time-code`, which takes precedence. Before the mutants run, one recording
    run per test program breaks at each planned function's entry
    (`MutantExecutor::driven`), and a mutant runs only in the programs whose
    tests call its function; with `--test NAME`, only what that test calls.

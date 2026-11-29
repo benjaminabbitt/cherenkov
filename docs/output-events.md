@@ -121,7 +121,7 @@ One per mutant, in completion order. Self-contained:
   `value-name-unresolved`, `evaluation-hung`, `function-not-found`, `symbol-not-in-scope`,
   `evaluator-cannot-apply`, `debugger-failed` (the debugger session failed
   on this mutant), `no-breakpoint-site`, `no-patch-rule`, `not-in-build` (the mutant's file is
-  not compiled in this build: a cfg or a cargo feature is off; `mutants.toml`'s
+  not compiled by the tests' build: a cfg or a cargo feature is off; `mutants.toml`'s
   `features`, `all_features` or `no_default_features` select them),
   `compile-time-code` (the code runs inside rustc: a build script, or a
   proc-macro crate whose own tests are not among the run's tests), `other`. For

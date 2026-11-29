@@ -549,3 +549,50 @@ fn test_a_test_program_started_with_cargo_test_env_sees_what_cargo_test_gives_it
         String::from_utf8_lossy(&ran.stderr)
     );
 }
+
+/// A package that dev-depends on itself with a feature (angzarr-yaml's
+/// shape): `src/form.rs` is compiled only into what the tests build.
+fn self_dev_dependent_package(name: &str) -> test_dir::TestDir {
+    let dir = test_dir::TestDir::new(name);
+    for sub in ["src", "tests", "examples"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"selfdev\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+         [features]\nextra = []\n\
+         [dev-dependencies]\nselfdev = { path = \".\", features = [\"extra\"] }\n\
+         [workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        "pub fn core() -> u32 { 1 }\n\
+         #[cfg(feature = \"extra\")]\npub mod form;\n\
+         #[cfg(test)]\n#[path = \"lib.test.rs\"]\nmod tests;\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/form.rs"), "pub fn form() -> u32 { 2 }\n").unwrap();
+    std::fs::write(dir.join("src/lib.test.rs"), "#[test]\nfn test_unit() {}\n").unwrap();
+    std::fs::write(
+        dir.join("tests/it.rs"),
+        "#[test]\nfn test_it() { assert_eq!(selfdev::form::form(), 2); }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("examples/ex.rs"), "fn main() {}\n").unwrap();
+    dir
+}
+
+#[test]
+fn test_code_the_tests_build_compiles_is_code_even_when_a_plain_build_leaves_it_out() {
+    use cherenkov_exec_dap::toolchain::rust_code_files;
+    let dir = self_dev_dependent_package("self-dev-code");
+    let root = dir.canonicalize().unwrap();
+    let files = rust_code_files(std::path::Path::new("cargo"), &dir).unwrap();
+    assert_eq!(
+        files,
+        [root.join("src/form.rs"), root.join("src/lib.rs")],
+        "form.rs is in the test build's lib; the cfg(test) module's file, the \
+         integration test and the example are not code under test"
+    );
+}
