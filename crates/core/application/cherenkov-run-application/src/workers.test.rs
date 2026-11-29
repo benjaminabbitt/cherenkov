@@ -347,6 +347,80 @@ fn test_a_worker_keeps_its_open_sessions_to_its_cap() {
     assert!(left <= SESSIONS_PER_WORKER, "{left} sessions open");
 }
 
+/// Opens its program's session in the baseline and the recording, as the
+/// debugger-backed executors do, and keeps it until closed. Shared with its
+/// set: the sessions open now and the most that were open at once.
+struct Opens {
+    program: usize,
+    open: std::sync::Arc<std::sync::Mutex<(std::collections::BTreeSet<usize>, usize)>>,
+}
+
+impl Opens {
+    fn open(&self) {
+        let mut guard = self.open.lock().unwrap();
+        guard.0.insert(self.program);
+        guard.1 = guard.1.max(guard.0.len());
+        drop(guard);
+        // Long enough for the other programs of the batch to open theirs.
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+impl MutantExecutor for Opens {
+    fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
+        self.open();
+        Ok(exited(0).into())
+    }
+
+    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        self.open();
+        Ok(exited(0).into())
+    }
+
+    fn recording(
+        &mut self,
+        plans: &[MutantPlan],
+        _: Budget,
+    ) -> Result<cherenkov_run_ports::executor::Recording, ExecError> {
+        self.open();
+        Ok(cherenkov_run_ports::executor::Recording {
+            tests: Some(1),
+            selection: Selection::Recorded,
+            driven: Some(vec![Driven::Every; plans.len()]),
+        })
+    }
+
+    fn close_session(&mut self) {
+        self.open.lock().unwrap().0.remove(&self.program);
+    }
+}
+
+#[test]
+fn test_preparing_many_programs_never_holds_more_sessions_open_than_jobs() {
+    // A workspace has dozens of test programs; each one's session is a
+    // debugger and its program's memory, and preparing them with two
+    // workers must not leave a session open for every program prepared.
+    let plans = plans();
+    let open = std::sync::Arc::new(std::sync::Mutex::new((
+        std::collections::BTreeSet::new(),
+        0,
+    )));
+    let set: Vec<Box<dyn MutantExecutor + Send>> = (0..12)
+        .map(|program| {
+            Box::new(Opens {
+                program,
+                open: open.clone(),
+            }) as Box<dyn MutantExecutor + Send>
+        })
+        .collect();
+    let mut told = Told::default();
+    let back = prepare(&plans, set, &[], 2, &mut |p| told.prepared.push(p.unwrap()));
+    assert_eq!(back.len(), 12);
+    assert_eq!(told.prepared.len(), 12);
+    let most = open.lock().unwrap().1;
+    assert!(most <= 2, "{most} sessions were open at once with 2 jobs");
+}
+
 #[test]
 fn test_a_mutant_in_awaiting_code_runs_every_test_whatever_the_recording_saw() {
     // A future is polled where no test is on the stack, or not at the
@@ -679,36 +753,6 @@ impl MutantExecutor for Counts {
     }
 }
 
-fn finished_counting(program: usize, closes: &Arc<std::sync::atomic::AtomicUsize>) -> Finished {
-    Finished {
-        program,
-        describe: None,
-        prepared: Err(Report::new("test-cancelled")),
-        executor: Box::new(Counts(closes.clone())),
-    }
-}
-
-#[test]
-fn test_an_abandoned_program_that_finished_into_the_channel_is_closed_once() {
-    let closes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (sender, done) = std::sync::mpsc::channel();
-    sender.send(finished_counting(1, &closes)).unwrap();
-    drop(sender);
-    close_abandoned(done);
-    assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 1);
-}
-
-#[test]
-fn test_an_abandoned_program_that_finishes_after_the_batch_stopped_listening_is_closed() {
-    let closes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let (sender, done) = std::sync::mpsc::channel();
-    let reaper = std::thread::spawn(move || close_abandoned(done));
-    sender.send(finished_counting(1, &closes)).unwrap();
-    drop(sender);
-    reaper.join().unwrap();
-    assert_eq!(closes.load(std::sync::atomic::Ordering::SeqCst), 1);
-}
-
 #[test]
 fn test_a_failed_run_closes_every_program_exactly_once() {
     let closes: Vec<_> = (0..2)
@@ -719,7 +763,8 @@ fn test_a_failed_run_closes_every_program_exactly_once() {
         Box::new(Counts(closes[0].clone())),
         Box::new(Counts(closes[1].clone())),
     ];
-    prepare(&plans(), set, &[], 1, &mut |_| {});
+    // Every program is started (one per job) and closes its own session.
+    prepare(&plans(), set, &[], 3, &mut |_| {});
     for c in &closes {
         assert_eq!(c.load(std::sync::atomic::Ordering::SeqCst), 1);
     }

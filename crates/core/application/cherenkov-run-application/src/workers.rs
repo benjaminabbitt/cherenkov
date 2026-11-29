@@ -156,8 +156,9 @@ struct Finished {
 /// under it are killed before this returns) and abandoned to its own
 /// thread, which closes its executor's session when its call returns; its
 /// executor is not
-/// handed back. Each session is closed after: a worker opens again only what
-/// it uses. Returns the executors, in the programs' order, that were not
+/// handed back. Each program's session is closed the moment it is prepared,
+/// so no more sessions are open than programs preparing at once (`jobs`): a
+/// worker opens again only what it uses. Returns the executors, in the programs' order, that were not
 /// abandoned.
 pub fn prepare(
     plans: &[MutantPlan],
@@ -188,13 +189,7 @@ pub fn prepare(
             break;
         }
     }
-    back.into_iter()
-        .flatten()
-        .map(|mut executor| {
-            executor.close_session();
-            executor
-        })
-        .collect()
+    back.into_iter().flatten().collect()
 }
 
 /// The programs a failed run never started keep their executors.
@@ -240,11 +235,6 @@ fn prepare_batch(
             settle(finished, back, report);
         }
         cancel_unfinished(&cancels, back);
-        // A cancelled program may send after the drain above and before
-        // this returns: its Finished would be buffered and dropped with the
-        // receiver, its session never closed. The reaper owns the receiver
-        // and closes whatever arrives; it ends when the last thread has sent.
-        std::thread::spawn(move || close_abandoned(done));
     }
     failed
 }
@@ -298,22 +288,11 @@ fn refused(prepared: &Result<Preparation, Report>) -> bool {
         .map_or(true, |preparation| preparation.recording.is_none())
 }
 
-/// Close the session of every executor that arrives on `done` until every
-/// sender is gone: the programs a failed batch abandoned, each closed the
-/// moment it finishes, whether its thread sent before or after the batch
-/// stopped listening.
-fn close_abandoned(done: std::sync::mpsc::Receiver<Finished>) {
-    for abandoned in done {
-        let mut executor = abandoned.executor;
-        executor.close_session();
-    }
-}
-
 /// Prepare program `program` on a thread of its own, sending it back with
-/// its executor. When nobody waits any more (the run failed), the batch has
-/// cancelled the program (its call returns an error soon), and the thread
-/// closes the executor's session itself as soon as the call returns (when
-/// the send fails) or the batch's reaper does (when it succeeds).
+/// its executor. The thread closes the executor's session as soon as the
+/// preparation returns, before it sends: a program's session is open only
+/// while it is preparing, whether the run goes on or has failed (the batch
+/// has then cancelled the program, and its call returns an error soon).
 fn spawn_preparation(
     program: usize,
     mut executor: Box<dyn MutantExecutor + Send>,
@@ -326,15 +305,19 @@ fn spawn_preparation(
             prepare_one(executor.as_mut(), &plans)
         }))
         .unwrap_or_else(|_| Err(Report::of(&Reason::PreparationPanicked)));
+        // Its baseline and recording left the session open for a mutant to
+        // come: with dozens of programs, that is a debugger and a program's
+        // memory for each. A worker opens again what it uses.
+        executor.close_session();
         let finished = Finished {
             program,
             describe,
             prepared,
             executor,
         };
-        if let Err(std::sync::mpsc::SendError(mut abandoned)) = sender.send(finished) {
-            abandoned.executor.close_session();
-        }
+        // Nobody listens any more when the run failed: the executor is
+        // dropped, its session already closed.
+        let _ = sender.send(finished);
     });
 }
 
