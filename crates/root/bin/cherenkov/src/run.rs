@@ -18,10 +18,9 @@ use cherenkov_exec_dap::reason::Reason;
 use cherenkov_exec_dap::routing::OnlyJudged;
 use cherenkov_exec_dap::routing::{NoExecutor, NotRun};
 use cherenkov_exec_dap::toolchain::{
-    Package, TestProgram, build_go_test_binary, build_rust_test_programs_of,
-    build_rust_test_programs_with, cargo_test_env, cargo_workspace, cargo_workspace_prefix,
-    go_test_args, package_args, package_of, rust_code_files_with, rust_test_args, rustup_toolchain,
-    workspace_packages,
+    CargoBuild, Package, TestProgram, build_go_test_binary, build_rust_test_programs_of,
+    cargo_test_env, cargo_workspace, cargo_workspace_prefix, go_test_args, package_args,
+    package_of, rust_code_files_with, rust_test_args, rustup_toolchain, workspace_packages,
 };
 use cherenkov_exec_dap::viability::{self, RustcRejects};
 use cherenkov_jobserver::{Throttle, Throttled};
@@ -76,6 +75,18 @@ pub struct Tools {
     /// Keep the run in memory: it is lost with the process and cannot be
     /// resumed. Wins over `store`.
     pub ephemeral: bool,
+}
+
+impl Tools {
+    /// How cargo is called when it builds or checks: the arguments (`--cargo-arg`,
+    /// then `cherenkov.toml` over `.cargo/mutants.toml`) and the environment
+    /// `cherenkov.toml` names.
+    fn cargo_build(&self) -> CargoBuild<'_> {
+        CargoBuild {
+            args: &self.cargo_args,
+            env: &self.selection.cargo_env,
+        }
+    }
 }
 
 /// The plans whose spans touch a line the unified diff in `file` adds. The
@@ -453,7 +464,7 @@ fn rust_part(
     // The code under test is what the test run's non-test crates compile (a
     // dev-dependency's features on): test modules, inline or in their own
     // files, and integration tests are never mutated.
-    let code = rust_code_files_with(&cargo, root, &tools.cargo_args, &mut |c| {
+    let code = rust_code_files_with(&cargo, root, &tools.cargo_build(), &mut |c| {
         say_compiling(asked.say, c)
     })
     .map_err(toolchain)?;
@@ -494,7 +505,7 @@ fn rust_part(
     programs.sort();
     let prefix = cargo_workspace_prefix(&cargo, root).map_err(toolchain)?;
     let facts = timed(asked.say, "source facts", || {
-        default_facts(&cargo, root, &tools.cargo_args, &mut |c| {
+        default_facts(&cargo, root, &tools.cargo_build(), &mut |c| {
             say_compiling(asked.say, c)
         })
     })?;
@@ -638,10 +649,10 @@ fn build_programs(
 ) -> Result<Vec<TestProgram>, CliError> {
     // cargo builds into the project's own target directory, as for any test run.
     match scope.build() {
-        None => build_rust_test_programs_with(cargo, root, &tools.cargo_args, compiling),
+        None => build_rust_test_programs_of(cargo, root, &tools.cargo_build(), &[], compiling),
         Some(packages) if packages.is_empty() => Ok(Vec::new()),
         Some(packages) => {
-            build_rust_test_programs_of(cargo, root, &tools.cargo_args, &packages, compiling)
+            build_rust_test_programs_of(cargo, root, &tools.cargo_build(), &packages, compiling)
         }
     }
     .map_err(toolchain)
@@ -684,13 +695,17 @@ fn rustc_rejects(
     }
     // Only the packages the mutants are in are compiled.
     let args = [tools.cargo_args.clone(), package_args(&scope.mutated())].concat();
+    let build = CargoBuild {
+        args: &args,
+        env: &tools.selection.cargo_env,
+    };
     let mut progress = |at| say_progress(asked.say, at);
     let mut compiling = |c| say_compiling(asked.say, c);
     match viability::check(
         cargo,
         workspace,
         asked.root,
-        &args,
+        &build,
         &candidates,
         &mut progress,
         &mut compiling,
@@ -858,7 +873,7 @@ fn store_file(asked: &Asked) -> Result<Option<PathBuf>, CliError> {
 fn default_facts(
     cargo: &Path,
     root: &Path,
-    cargo_args: &[String],
+    build: &CargoBuild<'_>,
     compiling: &mut dyn FnMut(Compiling),
 ) -> Result<DefaultFacts, CliError> {
     let (workspace, crates) = cargo_workspace(cargo, root).map_err(toolchain)?;
@@ -866,7 +881,7 @@ fn default_facts(
     for name in &crates {
         facts.project_crate(name);
     }
-    for file in rust_code_files_with(cargo, &workspace, cargo_args, compiling).map_err(toolchain)? {
+    for file in rust_code_files_with(cargo, &workspace, build, compiling).map_err(toolchain)? {
         if let Ok(src) = std::fs::read_to_string(&file) {
             facts.merge(cherenkov_syntax::rust_types::default_facts(&src));
         }

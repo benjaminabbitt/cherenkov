@@ -1,7 +1,8 @@
 //! `.cargo/mutants.toml`, cargo-mutants' configuration file, and what of it
 //! applies here (`features`, `all_features` and `no_default_features` reach
 //! every cargo call as `--features`, `--all-features` and
-//! `--no-default-features`, beside `additional_cargo_args` and `--cargo-arg`).
+//! `--no-default-features`, beside `additional_cargo_args` and `--cargo-arg`;
+//! `cherenkov.toml`'s `[build]` keys replace these, `project_config.rs`).
 //! Every key cargo-mutants has is accepted; those that only
 //! steer its own build and test runs (`gitignore`, `copy_target`,
 //! `cap_lints`, ...) are ignored. `test_package` and `test_workspace` choose
@@ -29,6 +30,10 @@ pub struct Config {
     pub all_features: bool,
     /// Do not enable the default features (`--no-default-features`).
     pub no_default_features: bool,
+    /// Features of single packages, `package/feature`: not a key of
+    /// mutants.toml, set from `cherenkov.toml`'s `[build.package.*]`.
+    #[serde(skip)]
+    pub package_features: Vec<String>,
     /// Keep only the mutants of files matching these globs.
     pub examine_globs: Vec<String>,
     /// Keep only the mutants whose name matches one of these regexes.
@@ -59,8 +64,9 @@ impl Config {
     /// then the feature keys as the flags they stand for.
     pub fn cargo_args(&self) -> Vec<String> {
         let mut args = self.additional_cargo_args.clone();
-        if !self.features.is_empty() {
-            args.extend(["--features".to_string(), self.features.join(",")]);
+        let features = [self.features.as_slice(), self.package_features.as_slice()].concat();
+        if !features.is_empty() {
+            args.extend(["--features".to_string(), features.join(",")]);
         }
         if self.all_features {
             args.push("--all-features".to_string());

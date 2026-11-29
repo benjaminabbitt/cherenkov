@@ -80,6 +80,33 @@ pub fn debug_profile_env(is_set: impl Fn(&str) -> bool) -> Vec<(String, String)>
     env
 }
 
+/// How cargo is called when it builds or checks: the arguments after the
+/// command and the environment added to the process's (the project's
+/// `cherenkov.toml`, which names both). An environment variable named here
+/// beats the one the caller would set (the debug profile's) and the
+/// process's.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CargoBuild<'a> {
+    pub args: &'a [String],
+    pub env: &'a [(String, String)],
+}
+
+impl<'a> CargoBuild<'a> {
+    /// Arguments only.
+    pub fn args(args: &'a [String]) -> Self {
+        CargoBuild { args, env: &[] }
+    }
+
+    /// The variable `name` as this build names it.
+    pub fn var(&self, name: &str) -> Option<&str> {
+        self.env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
 /// A test executable and the directory `cargo test` runs it in: its
 /// package's, where the manifest is.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -108,7 +135,13 @@ pub fn build_rust_test_programs_with(
     cargo_args: &[String],
     compiling: &mut dyn FnMut(Compiling),
 ) -> Result<Vec<TestProgram>, ExecError> {
-    build_rust_test_programs_of(cargo, manifest_dir, cargo_args, &[], compiling)
+    build_rust_test_programs_of(
+        cargo,
+        manifest_dir,
+        &CargoBuild::args(cargo_args),
+        &[],
+        compiling,
+    )
 }
 
 /// `--package NAME` for each of `packages`: cargo's selection of the
@@ -125,16 +158,17 @@ pub fn package_args(packages: &[String]) -> Vec<String> {
 pub fn build_rust_test_programs_of(
     cargo: &Path,
     manifest_dir: &Path,
-    cargo_args: &[String],
+    build: &CargoBuild<'_>,
     packages: &[String],
     compiling: &mut dyn FnMut(Compiling),
 ) -> Result<Vec<TestProgram>, ExecError> {
     let output = output_streaming(
         Command::new(cargo)
             .args(["test", "--no-run", "--message-format=json"])
-            .args(cargo_args)
+            .args(build.args)
             .args(package_args(packages))
             .envs(debug_profile_env(|name| std::env::var_os(name).is_some()))
+            .envs(build.env.iter().cloned())
             .current_dir(manifest_dir),
         NOTICE_INTERVAL,
         compiling,
@@ -378,20 +412,21 @@ pub fn cargo_workspace_prefix(cargo: &Path, dir: &Path) -> Result<PathBuf, ExecE
 /// are not in it, and neither are integration tests, examples and
 /// benchmarks. Absolute paths, under `dir` only.
 pub fn rust_code_files(cargo: &Path, dir: &Path) -> Result<Vec<PathBuf>, ExecError> {
-    rust_code_files_with(cargo, dir, &[], &mut |_| {})
+    rust_code_files_with(cargo, dir, &CargoBuild::default(), &mut |_| {})
 }
 
 /// [`rust_code_files`], with arguments for cargo (features select code).
 pub fn rust_code_files_with(
     cargo: &Path,
     dir: &Path,
-    cargo_args: &[String],
+    build: &CargoBuild<'_>,
     compiling: &mut dyn FnMut(Compiling),
 ) -> Result<Vec<PathBuf>, ExecError> {
     let output = output_streaming(
         Command::new(cargo)
             .args(["check", "--all-targets", "--message-format=json"])
-            .args(cargo_args)
+            .args(build.args)
+            .envs(build.env.iter().cloned())
             .current_dir(dir),
         NOTICE_INTERVAL,
         compiling,

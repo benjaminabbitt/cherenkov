@@ -3,6 +3,7 @@
 
 cherenkov-cli-unknown-operator-set = no operator set "{ $name }"; known sets: { $known }
 cherenkov-cli-bad-operator-set = { $path }: not an operator set: { $cause }
+cherenkov-cli-bad-project-config = { $path }: not a cherenkov.toml this build reads: { $cause }
 cherenkov-cli-no-project = { $dir }: no go.mod or Cargo.toml; only Go and Rust are executable so far
 cherenkov-cli-tool-missing = { $tool } not found on PATH or in $HOME/go/bin; pass --{ $tool }
 cherenkov-cli-unreadable = { $path }: { $detail }

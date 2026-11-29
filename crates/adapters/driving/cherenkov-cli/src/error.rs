@@ -14,6 +14,9 @@ pub enum CliError {
     /// A custom operator set's file is not a set (not TOML of the right
     /// shape, or it names a mutation or skip kind that does not exist).
     BadOperatorSet { path: String, cause: Report },
+    /// The project's `cherenkov.toml` is not one this build reads (not TOML,
+    /// a key it does not know, a version it does not read): `cause` says why.
+    BadProjectConfig { path: String, cause: Report },
     /// The directory holds no project a run can execute.
     NoProject { dir: String },
     /// A tool the run needs is not where it was looked for.
@@ -40,6 +43,14 @@ pub enum CliError {
 }
 
 impl CliError {
+    /// What is wrong with the project config in `path`, captured from `cause`.
+    pub fn bad_project_config(path: impl Into<String>, cause: &dyn Diagnostic) -> CliError {
+        CliError::BadProjectConfig {
+            path: path.into(),
+            cause: Report::of(cause),
+        }
+    }
+
     /// The parsers' `cause` for not loading, captured.
     pub fn syntax(cause: &dyn Diagnostic) -> CliError {
         CliError::Syntax {
@@ -83,6 +94,7 @@ impl Diagnostic for CliError {
         match self {
             CliError::UnknownOperatorSet { .. } => code!("unknown-operator-set"),
             CliError::BadOperatorSet { .. } => code!("bad-operator-set"),
+            CliError::BadProjectConfig { .. } => code!("bad-project-config"),
             CliError::NoProject { .. } => code!("no-project"),
             CliError::ToolMissing { .. } => code!("tool-missing"),
             CliError::Unreadable { .. } => code!("unreadable"),
@@ -106,7 +118,8 @@ impl Diagnostic for CliError {
             }
             CliError::NoProject { dir } => vec![("dir", dir.as_str().into())],
             CliError::ToolMissing { tool } => vec![("tool", tool.as_str().into())],
-            CliError::BadOperatorSet { path, cause } => {
+            CliError::BadOperatorSet { path, cause }
+            | CliError::BadProjectConfig { path, cause } => {
                 vec![
                     ("path", path.as_str().into()),
                     ("cause", Arg::nested(cause)),
@@ -141,6 +154,7 @@ impl ExitClass for CliError {
         match self {
             CliError::UnknownOperatorSet { .. }
             | CliError::BadOperatorSet { .. }
+            | CliError::BadProjectConfig { .. }
             | CliError::NoProject { .. }
             | CliError::ToolMissing { .. }
             | CliError::StoreLocked { .. }
@@ -178,6 +192,12 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(CliError::BadOperatorSet {
             path: "p".into(),
             cause: Report::new("cherenkov-mutation-unknown-skip").arg("name", "n"),
+        }),
+        Box::new(CliError::BadProjectConfig {
+            path: "p".into(),
+            cause: Report::new("tidemark-files-parse")
+                .arg("format", "toml")
+                .arg("ext_err_txt", "e"),
         }),
         Box::new(CliError::NoProject { dir: "d".into() }),
         Box::new(CliError::ToolMissing { tool: "gdb".into() }),

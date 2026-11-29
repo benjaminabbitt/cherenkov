@@ -22,6 +22,7 @@ mod languages;
 mod names;
 mod parts;
 mod phases;
+mod project_config;
 mod run;
 #[cfg(test)]
 #[path = "run_output.test.rs"]
@@ -256,6 +257,9 @@ fn chosen(asked: Option<FormatArg>) -> Format {
 /// The messages of every crate the program's errors come from.
 fn catalog() -> Result<Catalog, CatalogError> {
     let mut sources = vec![cherenkov_cli::error::EN_US];
+    // cherenkov.toml's refusals: the form's and the registry's.
+    sources.push(tidemark_files::EN_US);
+    sources.push(tidemark::EN_US);
     sources.extend(cherenkov_run_application::error::CATALOG_SOURCES);
     sources.extend(cherenkov_run_store::CATALOG_SOURCES);
     sources.push(cherenkov_syntax::EN_US);
@@ -369,7 +373,7 @@ fn run_command(args: RunArgs, catalog: &Arc<Catalog>) -> (Format, Result<(), Cli
     let format = chosen(format);
     let say = Say::stderr(format, Arc::clone(catalog));
     let result = Selection::load(&dir, &select, &exclude).and_then(|selection| {
-        let cargo_args = [cargo_args, selection.cargo_args.clone()].concat();
+        let cargo_args = selection.cargo_args_with(&cargo_args);
         run::run(
             &dir,
             &run::Tools {

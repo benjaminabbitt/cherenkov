@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use crate::error::Toolchain;
 use crate::progress::{Compiling, NOTICE_INTERVAL, output_streaming};
 use crate::reason::Reason;
+use crate::toolchain::CargoBuild;
 use cherenkov_mutation::execution::{Budget, Observed, RawOutcome};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
@@ -461,7 +462,7 @@ struct Rustc<'a> {
     /// The project's root as the workspace's root sees it.
     below: PathBuf,
     target: PathBuf,
-    args: &'a [String],
+    build: &'a CargoBuild<'a>,
     baseline_passes: bool,
     compiles: usize,
     /// The batch being settled, from one, and how many there are.
@@ -478,7 +479,12 @@ impl Rustc<'_> {
             batch: self.batch.0,
             batches: self.batch.1,
         });
-        let flags = std::env::var("RUSTFLAGS").unwrap_or_default();
+        let flags = self
+            .build
+            .var("RUSTFLAGS")
+            .map(String::from)
+            .or_else(|| std::env::var("RUSTFLAGS").ok())
+            .unwrap_or_default();
         let out = output_streaming(
             Command::new(self.cargo)
                 .args([
@@ -487,7 +493,8 @@ impl Rustc<'_> {
                     "--offline",
                     "--message-format=json",
                 ])
-                .args(self.args)
+                .args(self.build.args)
+                .envs(self.build.env.iter().cloned())
                 .env("CARGO_TARGET_DIR", &self.target)
                 // A lint that denies warnings makes no mutant unviable.
                 .env("RUSTFLAGS", format!("{flags} --cap-lints=warn"))
@@ -593,13 +600,13 @@ fn last_line(text: &str) -> String {
 
 /// Which of `candidates` rustc rejects, checking them in a scratch copy of
 /// `workspace` (the project's `root` is inside it) with `cargo check` and
-/// `cargo_args`, telling `progress` before each `cargo check`. An error for
+/// `build` (its arguments and environment), telling `progress` before each `cargo check`. An error for
 /// a project that cannot be checked at all.
 pub fn check(
     cargo: &Path,
     workspace: &Path,
     root: &Path,
-    cargo_args: &[String],
+    build: &CargoBuild<'_>,
     candidates: &[Candidate],
     progress: &mut dyn FnMut(Progress),
     compiling: &mut dyn FnMut(Compiling),
@@ -616,7 +623,7 @@ pub fn check(
         tree,
         below: root.strip_prefix(workspace).unwrap_or(Path::new("")).into(),
         target: scratch.join("target"),
-        args: cargo_args,
+        build,
         baseline_passes: false,
         compiles: 0,
         batch: (0, 0),

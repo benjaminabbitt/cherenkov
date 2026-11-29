@@ -77,7 +77,7 @@ fn test_the_viability_check_says_a_crate_is_compiled_before_cargo_exits() {
         &cargo,
         &root,
         &root,
-        &[],
+        &Default::default(),
         &[candidate],
         &mut |_| {},
         &mut |c: Compiling| {
@@ -105,7 +105,7 @@ fn test_the_source_facts_check_says_a_crate_is_compiled_before_cargo_exits() {
     let mut said = Vec::new();
     // The fake prints no dep-info, so no source file is found; what is
     // asked is that the notice came before cargo exited successfully.
-    let files = rust_code_files_with(&cargo, &root, &[], &mut |c: Compiling| {
+    let files = rust_code_files_with(&cargo, &root, &Default::default(), &mut |c: Compiling| {
         said.push(c);
         std::fs::write(&gate, "").unwrap();
     })

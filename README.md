@@ -197,15 +197,46 @@ so a verdict is read as judged without them.
 
 `--operators` defaults to `cargo-mutants` for Rust and `breadth` for Go and Python. `--exclude GLOB` skips more files.
 
-### Cargo features (Rust)
+### Building the project: `cherenkov.toml`
 
-Like cargo-mutants, a run enables no cargo feature beyond the defaults. The
-project chooses in `.cargo/mutants.toml`: `features = ["a", "b"]`,
-`all_features = true` and `no_default_features = true` become `--features a,b`,
-`--all-features` and `--no-default-features` on every cargo call, beside
-`additional_cargo_args` and the command line's `--cargo-arg` (all apply). A mutant
-in a file no test build compiles (its feature or cfg is off, dev-dependency features counted) is decided
-`unsupported` with the reason code `not-in-build`, never dropped silently.
+Like cargo-mutants, a run enables no cargo feature beyond the defaults. How the
+project is built is chosen in `cherenkov.toml` at the project root (committed;
+not under `.cherenkov/`):
+
+```toml
+version = 1
+[build]
+features = ["a", "b"]       # --features a,b
+all_features = false        # --all-features
+no_default_features = false # --no-default-features
+args = ["--locked"]         # added to every cargo call
+env = { RUSTFLAGS = "-C debuginfo=2" }  # the environment of those calls
+[build.package.core]
+features = ["fast"]         # --features core/fast
+```
+
+The keys apply to every cargo call a run makes: the build of the test
+programs, the check that finds the code under test, the source-facts check and
+the viability check. `env` is the build environment only: the test programs
+the builds produce run in the environment of the run. A name in `env` beats
+the same name in the run's own environment, and for the viability check
+`RUSTFLAGS` here is the base its `--cap-lints=warn` is added to.
+
+The file is versioned (`version`, required; a version newer than the build
+reads is refused, and older ones are migrated in memory through rust-support's
+`tidemark` registry), and a key it does not know is an error naming the key. A
+missing file is fine. It is read even with `--no-config`, which is about
+`.cargo/mutants.toml`.
+
+`.cargo/mutants.toml` is still read, with cargo-mutants' keys `features`,
+`all_features`, `no_default_features` and `additional_cargo_args` (the same
+flags). Where both say something, strongest first: `--cargo-arg` (always
+passed, in addition), `cherenkov.toml` (each key it sets replaces the key it
+stands for in mutants.toml, an empty list clearing it; a key it leaves out is
+mutants.toml's), `.cargo/mutants.toml`. The filters and the test scope stay in
+mutants.toml. A mutant in a file no test build compiles (its feature or cfg is
+off, dev-dependency features counted) is decided `unsupported` with the reason
+code `not-in-build`, never dropped silently.
 
 ### Which tests judge a mutant (Rust workspaces)
 

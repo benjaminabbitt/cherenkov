@@ -22,6 +22,7 @@ use regex::RegexSet;
 
 use crate::config::{self, Config};
 use crate::names::name_all;
+use crate::project_config;
 use crate::test_scope::TestPackages;
 use cherenkov_cli::error::CliError;
 
@@ -90,8 +91,12 @@ pub struct Selection {
     pub exclude_globs: Vec<String>,
     /// Calls (by name) skipped with their arguments.
     pub skip_calls: Vec<String>,
-    /// Arguments for cargo from the configuration.
+    /// Arguments for cargo from the configuration (`cherenkov.toml` over
+    /// `.cargo/mutants.toml`).
     pub cargo_args: Vec<String>,
+    /// The environment of every cargo call, from `cherenkov.toml`'s
+    /// `[build] env`.
+    pub cargo_env: Vec<(String, String)>,
     /// Which packages' tests judge a mutant.
     pub test_packages: TestPackages,
     /// Tests left out of judging (`--skip-test`, `skip_test`).
@@ -108,6 +113,7 @@ impl Default for Selection {
             exclude_globs: Vec::new(),
             skip_calls: DEFAULT_SKIP_CALLS.map(String::from).to_vec(),
             cargo_args: Vec::new(),
+            cargo_env: Vec::new(),
             test_packages: TestPackages::default(),
             skip_tests: Vec::new(),
             examine_globs: None,
@@ -164,7 +170,10 @@ impl Selection {
                 None => Config::default(),
             },
         };
-        Selection::merge(args, exclude, config)
+        let project = project_config::load(root)?;
+        let mut selection = Selection::merge(args, exclude, project.overlay(config))?;
+        selection.cargo_env = project.env();
+        Ok(selection)
     }
 
     fn merge(args: &SelectArgs, exclude: &[String], config: Config) -> Result<Self, CliError> {
@@ -193,6 +202,7 @@ impl Selection {
             exclude_globs,
             skip_calls,
             cargo_args: config.cargo_args(),
+            cargo_env: Vec::new(),
             test_packages,
             skip_tests: both(&args.skip_test, &config.skip_test),
             examine_globs: if examine.is_empty() {
@@ -203,6 +213,14 @@ impl Selection {
             examine_re: regex_set(both(&args.examine_re, &config.examine_re))?,
             exclude_re: regex_set(both(&args.exclude_re, &config.exclude_re))?,
         })
+    }
+
+    /// The arguments of every cargo call: the configuration's
+    /// (`.cargo/mutants.toml`'s, which `cherenkov.toml`'s replace) and then
+    /// `--cargo-arg`'s, last, so that where cargo takes the last of a
+    /// repeated flag the command line wins.
+    pub fn cargo_args_with(&self, command_line: &[String]) -> Vec<String> {
+        [self.cargo_args.as_slice(), command_line].concat()
     }
 
     fn filters_names(&self) -> bool {
@@ -295,3 +313,7 @@ fn test_files(reader: &dyn SourceReader) -> std::io::Result<BTreeSet<PathBuf>> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "selection.test.rs"]
+mod tests;
