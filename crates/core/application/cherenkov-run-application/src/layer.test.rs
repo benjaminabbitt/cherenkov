@@ -582,9 +582,22 @@ impl cherenkov_run_ports::Serving for Flaky {
     fn serve<'a>(
         &'a self,
         subscriptions: cherenkov_run_ports::Subscriptions,
-        more: &'a mut (dyn FnMut(&angzarr_embedded::angzarr_bus::Served) -> bool + Send),
-    ) -> impl std::future::Future<Output = Result<(), cherenkov_run_ports::EdgeError>> + 'a {
-        self.inner.serve(subscriptions, more)
+        stop: angzarr_embedded::angzarr_bus::Stop,
+        report: &'a mut (dyn FnMut(&cherenkov_run_ports::Settled<'_>) + Send),
+    ) -> impl std::future::Future<
+        Output = Result<angzarr_embedded::angzarr_bus::Served, cherenkov_run_ports::EdgeError>,
+    > + 'a {
+        self.inner.serve(subscriptions, stop, report)
+    }
+
+    fn drain<'a>(
+        &'a self,
+        subscriptions: cherenkov_run_ports::Subscriptions,
+        report: &'a mut (dyn FnMut(&cherenkov_run_ports::Settled<'_>) + Send),
+    ) -> impl std::future::Future<
+        Output = Result<angzarr_embedded::angzarr_bus::Served, cherenkov_run_ports::EdgeError>,
+    > + 'a {
+        self.inner.drain(subscriptions, report)
     }
 }
 
@@ -716,7 +729,7 @@ fn test_a_run_that_has_failed_ends_while_another_program_is_still_preparing() {
 /// on, and stops once the reader has handled it. (The bus may ask in the
 /// gap, for a reader that went idle before the commit is quiet.)
 #[tokio::test]
-async fn test_the_bus_goes_on_while_a_reader_has_not_handled_the_runs_finish() {
+async fn test_the_serve_stops_only_once_every_reader_has_handled_the_runs_finish() {
     use angzarr_embedded::ProjectorHandler;
     use angzarr_embedded::angzarr_router::hpb::ProjectRequest;
     use angzarr_embedded::v1::EventBook;
@@ -746,16 +759,22 @@ async fn test_the_bus_goes_on_while_a_reader_has_not_handled_the_runs_finish() {
     let live = LiveRuns::default();
     let reader = host::watching(&live, crate::testing::silent());
     live.dispatch(&request).await.unwrap();
-    let progress = Progress::default();
+    let (handle, stop) = angzarr_embedded::angzarr_bus::stop();
+    let progress = Progress::new(handle, live.clone(), run_id.clone());
+    let settled = angzarr_embedded::angzarr_bus::Report::Handled {
+        subscription: "reader",
+        stream: &run_cover(&run_id),
+        sequence: 0,
+    };
     progress.prepared::<()>(&Ok(()));
-    assert!(progress.more(&live, &run_id, false), "reader behind");
+    progress.settled(&settled);
+    assert!(!stop.is_fired(), "reader behind");
     angzarr_embedded::angzarr_router::router::DynProjectorHandler::dispatch(&*reader, &request)
         .await
         .unwrap();
-    assert!(
-        !progress.more(&live, &run_id, false),
-        "every reader caught up"
-    );
+    assert!(!stop.is_fired(), "nothing has settled since");
+    progress.settled(&settled);
+    assert!(stop.is_fired(), "every reader caught up");
 }
 
 /// Kills every mutant it is run with, and says which program ran which

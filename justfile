@@ -51,7 +51,7 @@ lint-purge:
 
 # arch-lint at rust-support's pinned commit (the one Cargo.toml pins for
 # cli-support), installed once into the cache.
-arch_lint_rev := "e92609d8de072c2947438a0cc395548fba51aedf"
+arch_lint_rev := "a23f001a25048d01e67f033770ccbfb6971b45fd"
 arch_lint_root := env_var_or_default("XDG_CACHE_HOME", env_var("HOME") / ".cache") / "cherenkov-arch-lint" / arch_lint_rev
 arch_lint := arch_lint_root / "bin/arch-lint"
 

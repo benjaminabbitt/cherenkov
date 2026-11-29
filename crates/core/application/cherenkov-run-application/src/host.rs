@@ -21,9 +21,11 @@
 //!   - the verdicts (`verdicts`), when the caller has a file for them, an
 //!     ephemeral projector that writes it when a run finishes. A dry run
 //!     serves these alone, beside the live runs.
-//! - **Stopping**: the bus is asked whether to go on each time it is idle,
-//!   with what it served since it was last asked ([`Served`]). A held
-//!   failure is retried by the bus after the delay the root says.
+//! - **Stopping**: the caller holds the bus's [`Stop`] and fires it when it
+//!   has what it waited for, from the report the bus makes as each delivery
+//!   settles ([`Settled`]); the bus then drains. A dry run drains to the
+//!   heads instead ([`drain`]). A held failure is retried by the bus after
+//!   the delay the root says.
 //!
 //! The bus borrows the core it is hosted on, so it lives inside the call
 //! that owns them: it cannot be spawned, and dropping the future is a
@@ -33,7 +35,7 @@
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
-use angzarr_embedded::angzarr_bus::{Credit, Scope, Served, Subscription};
+use angzarr_embedded::angzarr_bus::{Credit, Scope, Served, Stop, Subscription};
 use angzarr_embedded::angzarr_router::error::CodedError;
 use angzarr_embedded::angzarr_router::hpb::{ProjectRequest, ProjectResponse};
 use angzarr_embedded::angzarr_router::router::DynProjectorHandler;
@@ -41,7 +43,7 @@ use angzarr_embedded::v1::Uuid;
 use angzarr_embedded::{BusPolicy, ProjectorHandler};
 use cherenkov_run_domain::events::{RunEvent, run_event};
 use cherenkov_run_domain::{MUTANT_DOMAIN, RUN_DOMAIN};
-use cherenkov_run_ports::{Serving, Subscriptions};
+use cherenkov_run_ports::{Serving, Settled, Subscriptions};
 
 use crate::error::RunLayerError;
 use crate::live::{Handled, LiveRuns};
@@ -142,10 +144,8 @@ impl ProjectorHandler for OfRun {
 
 /// `reader`, watched: `live` does not call a run ended until the reader
 /// has handled the run's `RunFinished` (the handling completed, without
-/// failing). The bus asks whether to go on when every subscription has been
-/// idle since its last delivery, and a reader idle before the run's last
-/// commit counts, so the run's own model having seen the finish is not
-/// enough for a stop.
+/// failing). A run's own model having seen the finish is not enough for a
+/// stop: a reader still behind would be cut off before it printed it.
 pub fn watching(
     live: &LiveRuns,
     reader: Box<dyn DynProjectorHandler>,
@@ -215,18 +215,31 @@ pub fn subscriptions(live: &LiveRuns, readers: Readers, runners: Option<Runners>
     subscriptions
 }
 
-/// Serve `subscriptions` on the bus `core` hosts until `more` says no.
+/// Serve `subscriptions` on the bus `core` hosts until `stop` fires, then
+/// drain what is in flight; what it served comes back.
 ///
-/// `more` is asked each time the bus is idle, with what it served since it
-/// was last asked. Dropping the future stops serving where it is, as a
-/// crash does: what the stored positions do not cover is handed again to
-/// whatever serves next.
+/// `report` is called as each delivery settles ([`Settled`]), and may fire
+/// the handle of `stop`: it is where a run's end is noticed. Dropping the
+/// future stops serving where it is, as a crash does: what the stored
+/// positions do not cover is handed again to whatever serves next.
 pub async fn serve<C: Serving>(
     core: &C,
     subscriptions: Subscriptions,
-    mut more: impl FnMut(&Served) -> bool + Send,
-) -> Result<(), RunLayerError> {
-    core.serve(subscriptions, &mut more)
+    stop: Stop,
+    mut report: impl FnMut(&Settled<'_>) + Send,
+) -> Result<Served, RunLayerError> {
+    core.serve(subscriptions, stop, &mut report)
+        .await
+        .map_err(RunLayerError::from)
+}
+
+/// Serve `subscriptions` on the bus `core` hosts until each has handled
+/// what its streams held when this was called, and stop.
+pub async fn drain<C: Serving>(
+    core: &C,
+    subscriptions: Subscriptions,
+) -> Result<Served, RunLayerError> {
+    core.drain(subscriptions, &mut |_| {})
         .await
         .map_err(RunLayerError::from)
 }

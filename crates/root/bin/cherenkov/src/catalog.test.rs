@@ -311,3 +311,53 @@ fn test_the_program_says_nothing_on_stderr_but_through_the_catalog() {
     assert_eq!(eprintlns(include_str!("selection.rs")), 0);
     assert_eq!(eprintlns(include_str!("phases.rs")), 0);
 }
+
+/// What the run says of a store `cause` refused to open.
+fn refused_store(cause: &angzarr_ports::StoreError) -> String {
+    let error = cherenkov_run_application::error::RunLayerError::Store {
+        cause: Report::of(cause),
+    };
+    catalog().unwrap().render(&error).unwrap()
+}
+
+#[test]
+fn test_a_store_with_pending_outbox_from_an_older_wire_version_is_refused_in_words() {
+    let said = refused_store(&angzarr_ports::StoreError::WireLegacyTransient {
+        outbox: 3,
+        dead_letters: 1,
+    });
+    assert!(
+        said.contains("3 pending outbox entries") && said.contains("1 dead letters"),
+        "{said}"
+    );
+}
+
+#[test]
+fn test_a_store_of_a_newer_wire_version_is_refused_in_words() {
+    let said = refused_store(&angzarr_ports::StoreError::WireNewerThanBuild {
+        stamped: 2,
+        build: 1,
+    });
+    assert!(
+        said.contains("wire version 2") && said.contains("up to 1"),
+        "{said}"
+    );
+}
+
+#[test]
+fn test_a_store_row_of_no_known_wire_version_is_refused_in_words() {
+    let unrecognised = refused_store(&angzarr_ports::StoreError::WireUnrecognised {
+        table: "events".into(),
+        stream: Box::new(angzarr_embedded::v1::Cover {
+            domain: "run".into(),
+            ..Default::default()
+        }),
+        sequence: 4,
+    });
+    assert!(
+        unrecognised.contains("row 4 of stream") && unrecognised.contains("events"),
+        "{unrecognised}"
+    );
+    let unknown = refused_store(&angzarr_ports::StoreError::WireUnknownVersion { wire: 9 });
+    assert!(unknown.contains("wire version 9"), "{unknown}");
+}

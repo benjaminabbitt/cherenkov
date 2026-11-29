@@ -10,15 +10,19 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use angzarr_embedded::angzarr_bus::{Bus as _, Following, RetryPolicy, Served};
+use angzarr_embedded::angzarr_bus::{
+    Bus as _, Following, Handler, RetryPolicy, Scope, Served, Stop, drain_to_heads,
+};
 use angzarr_embedded::angzarr_ports::CommitWait;
+use angzarr_embedded::angzarr_router::router::DynProjectorHandler;
 use angzarr_embedded::v1::{CommandBook, Cover, EventPage};
 use angzarr_embedded::{Bus, Host, OnRetryable, Registry, Sampled, StreamRef, Wait};
 use angzarr_embedded_host::{App, OneStore};
 #[cfg(feature = "purge")]
 use cherenkov_run_ports::Purging;
 use cherenkov_run_ports::{
-    Delivery, Edge, EdgeError, Listed, Listing, Recovery, Report, Reported, Serving, Subscriptions,
+    Delivery, Edge, EdgeError, Listed, Listing, Recovery, Report, Reported, Serving, Settled,
+    Subscriptions,
 };
 
 /// How often the bus looks at the store when no commit woke it.
@@ -221,12 +225,38 @@ impl<S: RunStore + angzarr_embedded::Purge> Purging for EmbeddedEdge<S> {
     }
 }
 
-impl<S: RunStore> Serving for EmbeddedEdge<S> {
-    async fn serve<'a>(
-        &'a self,
+/// What ends a serve.
+enum Until {
+    /// The caller's stop fires.
+    Stopped(Stop),
+    /// Every subscription has handled what its streams held at the start.
+    Heads,
+}
+
+/// Each subscription's name and the streams it is handed: what a drain waits
+/// on.
+fn scopes(subscriptions: &Subscriptions) -> Vec<(String, Scope)> {
+    subscriptions
+        .iter()
+        .map(|subscription| match subscription.handler() {
+            Handler::Projector { scope, projector } => (
+                DynProjectorHandler::name(&**projector).to_string(),
+                scope.clone(),
+            ),
+            Handler::Policy(policy) => (policy.name().to_string(), Scope::domain(policy.source())),
+        })
+        .collect()
+}
+
+impl<S: RunStore> EmbeddedEdge<S> {
+    /// Serve `subscriptions` on a bus hosted over the store until `until`,
+    /// reporting each settled delivery to `report`.
+    async fn run_bus(
+        &self,
         subscriptions: Subscriptions,
-        more: &'a mut (dyn FnMut(&Served) -> bool + Send),
-    ) -> Result<(), EdgeError> {
+        until: Until,
+        report: &mut (dyn FnMut(&Settled<'_>) + Send),
+    ) -> Result<Served, EdgeError> {
         let kernel = self.app.kernel();
         let store = self.store();
         let sample = Arc::clone(&self.sample);
@@ -241,12 +271,53 @@ impl<S: RunStore> Serving for EmbeddedEdge<S> {
         )
         .pushed_by(store)
         .retrying(RETRY);
+        let owed = scopes(&subscriptions);
         let mut bus = Bus::new(host);
         for subscription in subscriptions {
             bus.subscribe(subscription)
                 .map_err(|e| failed(&e, Recovery::Bug))?;
         }
-        bus.serve(more).await.map_err(|e| failed(&e, e.recovery()))
+        let (stop, mut watching) = match until {
+            Until::Stopped(stop) => (stop, None),
+            Until::Heads => {
+                let named: Vec<(&str, &Scope)> = owed
+                    .iter()
+                    .map(|(name, scope)| (name.as_str(), scope))
+                    .collect();
+                let (stop, watching) = drain_to_heads(store, &named)
+                    .await
+                    .map_err(|e| failed(&e, e.recovery()))?;
+                (stop, Some(watching))
+            }
+        };
+        bus.serve(stop, move |settled: &Settled<'_>| {
+            if let Some(watching) = watching.as_mut() {
+                watching(settled);
+            }
+            report(settled);
+        })
+        .await
+        .map_err(|e| failed(&e, e.recovery()))
+    }
+}
+
+impl<S: RunStore> Serving for EmbeddedEdge<S> {
+    async fn serve<'a>(
+        &'a self,
+        subscriptions: Subscriptions,
+        stop: Stop,
+        report: &'a mut (dyn FnMut(&Settled<'_>) + Send),
+    ) -> Result<Served, EdgeError> {
+        self.run_bus(subscriptions, Until::Stopped(stop), report)
+            .await
+    }
+
+    async fn drain<'a>(
+        &'a self,
+        subscriptions: Subscriptions,
+        report: &'a mut (dyn FnMut(&Settled<'_>) + Send),
+    ) -> Result<Served, EdgeError> {
+        self.run_bus(subscriptions, Until::Heads, report).await
     }
 }
 
