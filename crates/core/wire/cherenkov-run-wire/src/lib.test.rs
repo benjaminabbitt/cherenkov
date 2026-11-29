@@ -461,6 +461,7 @@ fn every_test_document() -> output::Document {
             reason: None,
             reason_code: None,
             every_test: true,
+            origin: output::Origin::Selection.into(),
         })),
     }
 }
@@ -850,8 +851,39 @@ fn output_operators() -> Vec<output::OperatorSet> {
     ]
 }
 
-/// One document of every kind, the run's documents of a killed and a
-/// surviving mutant among them.
+/// A `run.finished` whose viability check was skipped.
+fn finished_skipping_viability(
+    run: Option<Uuid>,
+    at: Option<Timestamp>,
+) -> output::document::Event {
+    output::document::Event::Finished(output::Finished {
+        run,
+        at,
+        counts: [("killed".to_string(), 3), ("not-called".to_string(), 1)].into(),
+        took_ms: 9_876,
+        exit: 10,
+        status: RunStatus::Failed.into(),
+        deficiencies: [("inlined".to_string(), 1)].into(),
+        viability: output::Viability::Skipped.into(),
+        viability_reason: Some("cherenkov-exec-dap-toolchain-baseline-unchecked".to_string()),
+    })
+}
+
+/// A `run.finished` after a viability check that ran.
+fn finished_after_viability(run: Option<Uuid>, at: Option<Timestamp>) -> output::document::Event {
+    output::document::Event::Finished(output::Finished {
+        run,
+        at,
+        counts: [("killed".to_string(), 1)].into(),
+        took_ms: 5,
+        exit: 0,
+        status: RunStatus::Complete.into(),
+        deficiencies: Default::default(),
+        viability: output::Viability::Ran.into(),
+        viability_reason: None,
+    })
+}
+
 /// A `run.started` that left two tests out of judging.
 fn started_skipping(run: Option<Uuid>, at: Option<Timestamp>) -> output::document::Event {
     output::document::Event::Started(output::Started {
@@ -886,6 +918,7 @@ fn documents() -> Vec<output::Document> {
         reason: None,
         reason_code: None,
         every_test: false,
+        origin: output::Origin::DiffLine.into(),
     };
     [
         Event::Started(output::Started {
@@ -902,6 +935,7 @@ fn documents() -> Vec<output::Document> {
             run: run.clone(),
             at,
             mutant: Some(planned()),
+            origin: output::Origin::DiffLine.into(),
         }),
         Event::Prepared(output::Prepared {
             run: run.clone(),
@@ -942,23 +976,18 @@ fn documents() -> Vec<output::Document> {
             executors: Some(output::Executors {
                 executed_by: vec!["calc::test_total".to_string()],
             }),
+            origin: output::Origin::ChangedTest.into(),
             ..decided(Verdict::Survived)
         }),
         Event::Decided(output::Decided {
             tier: None,
             reason: Some("inlined function".to_string()),
             reason_code: Some("inlined".to_string()),
+            origin: output::Origin::Selection.into(),
             ..decided(Verdict::Unsupported)
         }),
-        Event::Finished(output::Finished {
-            run: run.clone(),
-            at,
-            counts: [("killed".to_string(), 3), ("not-called".to_string(), 1)].into(),
-            took_ms: 9_876,
-            exit: 10,
-            status: RunStatus::Failed.into(),
-            deficiencies: [("inlined".to_string(), 1)].into(),
-        }),
+        finished_skipping_viability(run.clone(), at),
+        finished_after_viability(run.clone(), at),
         started_skipping(run.clone(), at),
     ]
     .into_iter()
@@ -988,14 +1017,15 @@ fn test_every_message_encodes_to_the_bytes_it_always_has() {
 /// document's choice of `null` or left out, and the enums their kebab-case
 /// names.
 const DOCUMENTS: &str = r#"{"event":"run.started","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","root":"/work/calc","jobs":4,"fast":false,"mutants":2,"operators":[{"language":"go","set":"breadth"},{"language":"rust","set":"cargo-mutants"}],"skipped_tests":[]}
-{"event":"mutant.planned","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-"}
+{"event":"mutant.planned","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-","origin":"diff-line"}
 {"event":"program.prepared","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","program":"target/debug/deps/calc-0123","baseline_ms":40,"prepared_ms":90,"tests":3,"selection":"recorded-with-failures","failed_tests":["calc::flaky"]}
 {"event":"program.prepared","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","program":"target/debug/deps/it-4567","baseline_ms":0,"prepared_ms":0,"tests":null,"selection":"every-test","reason":"no debug info"}
 {"event":"program.failed","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","program":null,"reason":"build failed","output_tail":null}
-{"event":"mutant.decided","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-","verdict":"killed","tier":"p","took_ms":31,"tests_run":["calc::test_total"],"killed_by":[{"test":"calc::test_total","location":"tests/calc.rs:5:5","message":"assertion failed","got":"-1","expected":"5"}],"complete":true,"every_test":false}
-{"event":"mutant.decided","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-","verdict":"survived","tier":"p","took_ms":31,"tests_run":["calc::test_total"],"executed_by":["calc::test_total"],"every_test":false}
-{"event":"mutant.decided","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-","verdict":"unsupported","took_ms":31,"tests_run":["calc::test_total"],"reason":"inlined function","reason_code":"inlined","every_test":false}
-{"event":"run.finished","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","counts":{"killed":3,"not-called":1},"took_ms":9876,"exit":10,"status":"failed","deficiencies":{"inlined":1}}
+{"event":"mutant.decided","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-","verdict":"killed","tier":"p","took_ms":31,"tests_run":["calc::test_total"],"killed_by":[{"test":"calc::test_total","location":"tests/calc.rs:5:5","message":"assertion failed","got":"-1","expected":"5"}],"complete":true,"every_test":false,"origin":"diff-line"}
+{"event":"mutant.decided","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-","verdict":"survived","tier":"p","took_ms":31,"tests_run":["calc::test_total"],"executed_by":["calc::test_total"],"every_test":false,"origin":"changed-test"}
+{"event":"mutant.decided","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","id":"f2ba84283a346cc0","file":"src/lib.rs","line":4,"column":5,"end_line":4,"end_column":6,"function":"total","operator":"aor","description":"`+` becomes `-`","original":"+","mutated":"-","verdict":"unsupported","took_ms":31,"tests_run":["calc::test_total"],"reason":"inlined function","reason_code":"inlined","every_test":false,"origin":"selection"}
+{"event":"run.finished","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","counts":{"killed":3,"not-called":1},"took_ms":9876,"exit":10,"status":"failed","deficiencies":{"inlined":1},"viability":"skipped","viability_reason":"cherenkov-exec-dap-toolchain-baseline-unchecked"}
+{"event":"run.finished","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","counts":{"killed":1},"took_ms":5,"exit":0,"status":"complete","deficiencies":{},"viability":"ran","viability_reason":null}
 {"event":"run.started","run":"01020304-0506-0708-090a-0b0c0d0e0f10","at":"2025-11-18T15:00:00.500Z","root":"/work/calc","jobs":4,"fast":false,"mutants":2,"operators":[{"language":"go","set":"breadth"},{"language":"rust","set":"cargo-mutants"}],"skipped_tests":["bus::slow","bus::tail"]}
 "#;
 
@@ -1084,6 +1114,29 @@ fn test_the_vocabulary_is_named_in_kebab_case() {
 }
 
 #[test]
+fn test_the_origins_and_viabilities_are_named_in_kebab_case() {
+    assert_eq!(
+        [
+            output::Origin::DiffLine,
+            output::Origin::ChangedTest,
+            output::Origin::Selection
+        ]
+        .map(|o| names::origin(o.into())),
+        ["diff-line", "changed-test", "selection"]
+    );
+    assert_eq!(
+        [
+            output::Viability::Ran,
+            output::Viability::Skipped,
+            output::Viability::NotApplicable,
+            output::Viability::Disabled
+        ]
+        .map(|v| names::viability(v.into())),
+        ["ran", "skipped", "not-applicable", "disabled"]
+    );
+}
+
+#[test]
 fn test_a_number_with_no_value_is_named_by_its_number() {
     assert_eq!(names::verdict(99), "99");
 }
@@ -1110,6 +1163,7 @@ fn verdict_lines() -> Vec<output::VerdictLine> {
             original: "+".to_string(),
             mutated: Some("-".to_string()),
             killed_by: vec!["calc::test_a".to_string(), "calc::test_b".to_string()],
+            origin: output::Origin::DiffLine.into(),
         },
         output::VerdictLine {
             id: "0123456789abcdef".to_string(),
@@ -1122,14 +1176,15 @@ fn verdict_lines() -> Vec<output::VerdictLine> {
             original: "x += 1;".to_string(),
             mutated: None,
             killed_by: Vec::new(),
+            origin: output::Origin::ChangedTest.into(),
         },
     ]
 }
 
 /// The verdict file's lines as JSON text: the field order of the message,
 /// an unset `function` or `mutated` as `null`, and the verdict by name.
-const VERDICT_LINES: &str = r#"{"id":"f2ba84283a346cc0","verdict":"killed","file":"src/lib.rs","line":4,"column":5,"function":"total","operator":"aor","original":"+","mutated":"-","killed_by":["calc::test_a","calc::test_b"]}
-{"id":"0123456789abcdef","verdict":"survived","file":"src/lib.rs","line":9,"column":1,"function":null,"operator":"sdl","original":"x += 1;","mutated":null,"killed_by":[]}
+const VERDICT_LINES: &str = r#"{"id":"f2ba84283a346cc0","verdict":"killed","file":"src/lib.rs","line":4,"column":5,"function":"total","operator":"aor","original":"+","mutated":"-","killed_by":["calc::test_a","calc::test_b"],"origin":"diff-line"}
+{"id":"0123456789abcdef","verdict":"survived","file":"src/lib.rs","line":9,"column":1,"function":null,"operator":"sdl","original":"x += 1;","mutated":null,"killed_by":[],"origin":"changed-test"}
 "#;
 
 #[test]

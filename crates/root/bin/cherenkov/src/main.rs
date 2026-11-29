@@ -668,11 +668,13 @@ fn plan(
     if !names {
         say.say(&Notice::Operators { label });
     }
-    let plans = match in_diff {
+    let (plans, own) = match in_diff {
         Some(file) => {
-            run::planned_in_diff(project.plans.clone(), file, dir, &selection.test_packages)?
+            let found =
+                run::planned_in_diff(project.plans.clone(), file, dir, &selection.test_packages)?;
+            (found.plans, Some(found.own))
         }
-        None => project.plans.clone(),
+        None => (project.plans.clone(), None),
     };
     if names {
         for name in crate::names::name_all(dir, &plans) {
@@ -687,6 +689,7 @@ fn plan(
         jobs: 0,
     };
     let sink = cherenkov_cli::output::sink(format, Listed::Planned, None);
+    let sink = Box::new(cherenkov_cli::output::Origins::new(sink, own));
     cherenkov_wiring::run(
         cherenkov_run_store::memory(),
         &plans,

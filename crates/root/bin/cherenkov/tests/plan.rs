@@ -660,6 +660,100 @@ fn test_plan_in_diff_of_a_test_added_in_a_path_test_file_plans_every_function_of
     assert!(kept.iter().any(|(_, d)| d.contains(" g ")), "{kept:?}");
 }
 
+/// The `mutant.planned` documents of `dir`'s plan as JSON with `extra`: each
+/// mutant's function and origin.
+fn planned_origins(dir: &Path, extra: &[&str]) -> Vec<(String, String)> {
+    let mut args = vec!["--operators", "cargo-mutants", "--format", "json"];
+    args.extend_from_slice(extra);
+    documents(&plan(dir, &args))
+        .into_iter()
+        .filter(|d| d["event"] == "mutant.planned")
+        .map(|d| {
+            (
+                d["function"].as_str().unwrap_or("-").to_string(),
+                d["origin"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn test_plan_in_diff_json_marks_a_mutant_of_an_added_line_diff_line() {
+    let dir = TestDir::new("cherenkov-indiff-origin");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        "pub fn f(a: i32) -> i32 {\n    a + 1\n}\npub fn g(a: i32) -> i32 {\n    a * 2\n}\n",
+    )
+    .unwrap();
+    let diff = dir.join("change.diff");
+    std::fs::write(
+        &diff,
+        "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -4,2 +4,3 @@\n pub fn g(a: i32) -> i32 {\n+    // a line added\n     a * 2\n",
+    )
+    .unwrap();
+    let kept = planned_origins(&dir, &["--in-diff", diff.to_str().unwrap()]);
+    assert!(!kept.is_empty());
+    assert!(
+        kept.iter().all(|(f, o)| f == "g" && o == "diff-line"),
+        "{kept:?}"
+    );
+}
+
+#[test]
+fn test_plan_in_diff_json_marks_the_mutants_a_changed_test_adds_changed_test() {
+    let dir = TestDir::new("cherenkov-indiff-origin-tests");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"pt\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.rs"),
+        "pub fn f(a: i32) -> i32 { a + 1 }\npub fn g(a: i32) -> i32 { a * 2 }\n#[cfg(test)]\n#[path = \"lib.test.rs\"]\nmod tests;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.test.rs"),
+        "use super::*;\n#[test]\nfn test_f() { assert_eq!(f(1), 2); }\n",
+    )
+    .unwrap();
+    let diff = dir.join("change.diff");
+    std::fs::write(
+        &diff,
+        "--- a/src/lib.test.rs\n+++ b/src/lib.test.rs\n@@ -1,0 +2,2 @@\n+#[test]\n+fn test_f() { assert_eq!(f(1), 2); }\n",
+    )
+    .unwrap();
+    let kept = planned_origins(&dir, &["--in-diff", diff.to_str().unwrap()]);
+    assert!(kept.iter().any(|(f, _)| f == "f"), "{kept:?}");
+    assert!(kept.iter().any(|(f, _)| f == "g"), "{kept:?}");
+    assert!(kept.iter().all(|(_, o)| o == "changed-test"), "{kept:?}");
+    // And the text listing says so, for a reader.
+    let text = plan(
+        &dir,
+        &[
+            "--operators",
+            "cargo-mutants",
+            "--in-diff",
+            diff.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        listing(&text)
+            .iter()
+            .all(|(_, d)| d.ends_with(" (changed-test)")),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn test_plan_without_a_diff_marks_every_mutant_selection() {
+    let origins = planned_origins(&fixtures().join("rust"), &[]);
+    assert!(!origins.is_empty());
+    assert!(origins.iter().all(|(_, o)| o == "selection"), "{origins:?}");
+}
+
 // --- Several operator sets at once: `--operators a,b,file.toml`.
 
 fn mutant_count(dir: &Path, operators: &str) -> usize {

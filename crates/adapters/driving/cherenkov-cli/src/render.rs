@@ -2,7 +2,9 @@
 //! prints, one per line (`output-events.md`): the messages of
 //! `cherenkov.output.v1`, whose JSON the wire crate's generated code writes.
 //! Each has the event's name, the run and when it was recorded, and is
-//! usable on its own.
+//! usable on its own. A document's origin and a run's viability are not in
+//! a run's events: the program that prints the run says them (`output`'s
+//! sinks), and a document here leaves them unspecified.
 
 use crate::code::reason_code;
 use angzarr_embedded::v1::{EventPage, Uuid};
@@ -12,8 +14,8 @@ use cherenkov_run_domain::{
     MutantDecided, Outcome, PlannedMutant, ProgramPrepared, RunFinished, Selection, Verdict,
 };
 use cherenkov_run_wire::output::{
-    Decided, Document, Executors, Failed, FailedTests, Finished, Killers, OperatorSet, Planned,
-    Prepared, Started, document::Event,
+    Decided, Document, Executors, Failed, FailedTests, Finished, Killers, OperatorSet, Origin,
+    Planned, Prepared, Started, Viability, document::Event,
 };
 use cherenkov_run_wire::{self as wire, names};
 use coded_diagnostic::Report;
@@ -56,6 +58,7 @@ pub fn documents(run: &Uuid, page: &EventPage, catalog: &Catalog) -> Vec<Documen
                     run: Some(run.clone()),
                     at: Some(at),
                     mutant: Some(m.into()),
+                    origin: Origin::Unspecified.into(),
                 }))
             })
             .collect(),
@@ -173,6 +176,7 @@ fn decided(
         reason,
         reason_code,
         every_test,
+        origin: Origin::Unspecified.into(),
     })
 }
 
@@ -196,6 +200,8 @@ fn finished(run: &Uuid, at: angzarr_embedded::Timestamp, f: RunFinished) -> Fini
         exit: 0,
         status: f.status.into(),
         deficiencies: Default::default(),
+        viability: Viability::Unspecified.into(),
+        viability_reason: None,
     }
 }
 

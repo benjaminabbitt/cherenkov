@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use coded_diagnostic::Report;
+use coded_diagnostic::{Diagnostic, Report};
 use presentation::Format;
 
 use cherenkov_exec_dap::delve::{DelveConfig, DelveExecutor};
@@ -35,12 +35,13 @@ use cherenkov_run_application::verdicts::VerdictFile;
 use cherenkov_run_application::workers::SESSIONS_PER_WORKER;
 use cherenkov_run_domain::OperatorSet as LanguageSet;
 use cherenkov_run_ports::executor::{ExecError, MutantExecutor};
+use cherenkov_run_wire::output::Viability;
 use cherenkov_syntax::TreeSitterSyntax;
 
 use crate::changed_tests::{ChangedTest, changed_tests, libtest_names};
 use crate::checkout::{Snapshot, written_since};
 use crate::languages::{LanguagePlan, plan_by_language};
-use crate::parts::{Part, combined};
+use crate::parts::{Part, Standing, combined, viability_of};
 use crate::phases::Phases;
 use crate::selection::Selection;
 use crate::test_scope::{Scope, TestPackages, records_changed_tests_only};
@@ -94,6 +95,23 @@ pub fn in_diff(
         .collect())
 }
 
+/// What `plan --in-diff` lists: the plans, and the ids of those on the
+/// diff's own lines (`own`; the rest are the changed tests' expansion).
+pub struct DiffPlans {
+    pub plans: Vec<MutantPlan>,
+    pub own: BTreeSet<String>,
+}
+
+impl DiffPlans {
+    /// `narrowed`, the diff's own mutants, and `plans` (which holds them).
+    fn of(narrowed: &[MutantPlan], plans: Vec<MutantPlan>) -> DiffPlans {
+        DiffPlans {
+            plans,
+            own: narrowed.iter().map(|p| p.id.0.clone()).collect(),
+        }
+    }
+}
+
 /// What `plan --in-diff` lists: [`in_diff`]'s plans, and, as a run does,
 /// every function of the packages whose tests the diff changes (their
 /// mutants are judged by the changed tests). Only a diff that changes a
@@ -103,21 +121,22 @@ pub fn planned_in_diff(
     file: &Path,
     root: &Path,
     tests: &TestPackages,
-) -> Result<Vec<MutantPlan>, CliError> {
+) -> Result<DiffPlans, CliError> {
     let text = std::fs::read_to_string(file).map_err(|e| unreadable(file, &e))?;
     let changed = tests_changed_by(&text, root);
     let narrowed = in_diff(plans.clone(), file, root)?;
     if changed.is_empty() {
-        return Ok(narrowed);
+        return Ok(DiffPlans::of(&narrowed, narrowed.clone()));
     }
     let cargo = find_tool(None, "cargo")?;
     let Ok(packages) = workspace_packages(&cargo, root) else {
-        return Ok(narrowed);
+        return Ok(DiffPlans::of(&narrowed, narrowed.clone()));
     };
     let canonical = root.canonicalize().map_err(|e| unreadable(root, &e))?;
     let scope = Scope::of(tests, &narrowed, &packages, &canonical)
         .with_changed_tests(&changed, &plans, &packages, &canonical);
-    Ok(scope.plans_to_run(narrowed, &plans))
+    let listed = scope.plans_to_run(narrowed.clone(), &plans);
+    Ok(DiffPlans::of(&narrowed, listed))
 }
 
 /// `root`'s path from its git repository's root (empty at the root, or
@@ -246,7 +265,8 @@ fn run_languages(asked: &Asked, planned: Vec<LanguagePlan>) -> Result<(), CliErr
         .unwrap_or_else(|| default_jobs(asked.say, &runnable));
     let plans: Vec<MutantPlan> = runnable.iter().flat_map(|p| p.plans.clone()).collect();
     let own: Vec<MutantPlan> = runnable.iter().flat_map(|p| p.own.clone()).collect();
-    on_run_layer(asked, &plans, &own, combined(&runnable, jobs))
+    let viability = viability_of(&runnable);
+    on_run_layer(asked, &plans, &own, &viability, combined(&runnable, jobs))
 }
 
 /// The workers `--jobs` did not name: a run with Rust programs is sized by
@@ -362,6 +382,7 @@ fn go_part(
         programs: vec![program],
         count: 1,
         make: Box::new(make),
+        viability: Standing::not_applicable(),
         _scratch: Some(Box::new(scratch)),
     }))
 }
@@ -397,6 +418,7 @@ fn no_executor_part(
         programs: Vec::new(),
         count: 1,
         make: Box::new(move || vec![Box::new(NoExecutor::new(&named)) as Box<_>]),
+        viability: Standing::not_applicable(),
         _scratch: None,
     }))
 }
@@ -477,7 +499,7 @@ fn rust_part(
         })
     })?;
     let (workspace_root, _) = cargo_workspace(&cargo, root).map_err(toolchain)?;
-    let rejected = timed(asked.say, "viability check", || {
+    let (rejected, viability) = timed(asked.say, "viability check", || {
         rustc_rejects(asked, &cargo, &workspace_root, &plans, &scope)
     });
     let routed: Vec<Routed> = programs
@@ -534,6 +556,7 @@ fn rust_part(
         programs,
         count,
         make: Box::new(make),
+        viability,
         _scratch: None,
     })
 }
@@ -641,22 +664,23 @@ fn timed<T>(say: &Say, phase: &str, work: impl FnOnce() -> T) -> T {
 /// The mutants rustc rejects, by id, with its error: asked once at the start
 /// of the run for every function-body replacement, in a few compiles of a
 /// scratch copy of the workspace. None when the check is off or the project
-/// cannot be checked; the diagnostic says which.
+/// cannot be checked; the diagnostic says which, and so does the standing
+/// returned beside the rejections, which `run.finished` carries.
 fn rustc_rejects(
     asked: &Asked,
     cargo: &Path,
     workspace: &Path,
     plans: &[MutantPlan],
     scope: &Scope,
-) -> Arc<HashMap<MutantId, String>> {
+) -> (Arc<HashMap<MutantId, String>>, Standing) {
     let tools = asked.tools;
     if !tools.viability {
         asked.say.say(&Notice::ViabilityOff);
-        return Arc::default();
+        return (Arc::default(), Standing::of(Viability::Disabled));
     }
     let candidates = viability::candidates(asked.root, plans);
     if candidates.is_empty() {
-        return Arc::default();
+        return (Arc::default(), Standing::not_applicable());
     }
     // Only the packages the mutants are in are compiled.
     let args = [tools.cargo_args.clone(), package_args(&scope.mutated())].concat();
@@ -673,14 +697,24 @@ fn rustc_rejects(
     ) {
         Ok(found) => {
             asked.say.say(&viability_summary(candidates.len(), &found));
-            Arc::new(found.rejected)
+            (Arc::new(found.rejected), Standing::of(Viability::Ran))
         }
         Err(e) => {
             asked.say.say(&Notice::ViabilitySkipped {
                 cause: Report::of(&e),
             });
-            Arc::default()
+            (Arc::default(), skipped(&e))
         }
+    }
+}
+
+/// The standing of a check that `cause` stopped: skipped, and the code of
+/// the cause, the one `cherenkov-cli-notice-viability-skipped` carries as
+/// its own `cause`.
+fn skipped(cause: &ExecError) -> Standing {
+    Standing {
+        viability: Viability::Skipped,
+        reason: Some(Report::of(cause).code().to_string()),
     }
 }
 
@@ -717,6 +751,7 @@ fn on_run_layer(
     asked: &Asked,
     plans: &[MutantPlan],
     own: &[MutantPlan],
+    viability: &Standing,
     workers: Workers,
 ) -> Result<(), CliError> {
     let settings = Settings {
@@ -731,7 +766,7 @@ fn on_run_layer(
         }
         None => None,
     };
-    let readers = run_readers(asked, log, own);
+    let readers = run_readers(asked, log, own, viability);
     let sampling = cherenkov_wiring::Sampling::production();
     let started = match store_file(asked)? {
         Some(path) => cherenkov_wiring::start_in_file(
@@ -768,6 +803,7 @@ fn run_readers(
     asked: &Asked,
     log: Option<Box<dyn std::io::Write + Send>>,
     own: &[MutantPlan],
+    viability: &Standing,
 ) -> Readers {
     let in_diff = asked.tools.in_diff.is_some();
     let own: BTreeSet<String> = own.iter().map(|p| p.id.0.clone()).collect();
@@ -775,6 +811,14 @@ fn run_readers(
     if in_diff {
         sink = Box::new(output::InDiff::new(sink, asked.say.clone(), own.clone()));
     }
+    // Why each mutant is in the run, and how the viability check went: the
+    // program's to say, as it knows the diff and the check.
+    let sink = Box::new(output::Origins::new(sink, in_diff.then(|| own.clone())));
+    let sink = Box::new(output::ViabilityCheck::new(
+        sink,
+        viability.viability,
+        viability.reason.clone(),
+    ));
     let skipped = asked.tools.selection.skip_tests.clone();
     let sink = Box::new(output::SkippedTests::new(sink, skipped));
     let sink = Box::new(Phases::new(sink, asked.say.clone()));
@@ -924,6 +968,21 @@ mod tests {
     use super::*;
     use crate::test_scope::TestPackages;
     use crate::test_scope::tests::plan_in;
+
+    #[test]
+    fn test_a_viability_check_that_could_not_run_stands_skipped_with_the_code_of_its_cause() {
+        use cherenkov_exec_dap::error::Toolchain;
+        let cause = ExecError::of(&Toolchain::BaselineUnchecked {
+            detail: "error: x".into(),
+        });
+        assert_eq!(
+            skipped(&cause),
+            Standing {
+                viability: Viability::Skipped,
+                reason: Some("cherenkov-exec-dap-toolchain-baseline-unchecked".to_string()),
+            }
+        );
+    }
 
     #[test]
     fn test_the_viability_diagnostic_says_what_was_rejected_and_what_it_cost() {

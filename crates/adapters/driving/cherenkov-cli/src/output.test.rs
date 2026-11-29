@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use cherenkov_run_wire::output::{Executors, FailedTests, Killers, OperatorSet};
+use cherenkov_run_wire::output::{Executors, FailedTests, Killers, OperatorSet, Origin, Viability};
 use cherenkov_run_wire::{RunStatus, Tier};
 
 use super::*;
@@ -38,6 +38,7 @@ fn mutant(verdict: Verdict, fields: impl FnOnce(&mut Decided)) -> Document {
         reason: None,
         reason_code: None,
         every_test: false,
+        origin: Origin::Selection.into(),
     };
     fields(&mut decided);
     Document {
@@ -132,6 +133,7 @@ fn test_a_plan_lists_each_planned_mutant_and_a_run_does_not() {
             run: None,
             at: None,
             mutant: Some(planned("+", "-")),
+            origin: Origin::Selection.into(),
         })),
     };
     assert_eq!(
@@ -169,6 +171,8 @@ fn finished(counts: &[(&str, u32)], deficiencies: &[(&str, u32)]) -> Finished {
         exit: 0,
         status: RunStatus::Complete.into(),
         deficiencies: map(deficiencies).into_iter().collect(),
+        viability: Viability::Ran.into(),
+        viability_reason: None,
     }
 }
 
@@ -474,6 +478,7 @@ mod verdict_file {
             original: "+".to_string(),
             mutated: Some("-".to_string()),
             killed_by: vec!["t".to_string()],
+            origin: Origin::Unspecified.into(),
         }
     }
 
@@ -724,4 +729,209 @@ fn test_run_started_under_json_says_skipped_tests() {
     sink.document(&started_with(&[]));
     let text = serde_json::to_string(&kept.0.lock().unwrap()[0]).unwrap();
     assert!(text.contains(r#""skipped_tests":["a"]"#), "{text}");
+}
+
+/// The origin of the decided or planned document `doc`.
+fn origin_of(doc: &Document) -> Origin {
+    match &doc.event {
+        Some(Event::Decided(d)) => d.origin(),
+        Some(Event::Planned(p)) => p.origin(),
+        other => panic!("no mutant document: {other:?}"),
+    }
+}
+
+fn planned_named(id: &str) -> Document {
+    let mut mutant = planned("+", "-");
+    mutant.id = id.to_string();
+    Document {
+        event: Some(Event::Planned(cherenkov_run_wire::output::Planned {
+            mutant: Some(mutant),
+            ..Default::default()
+        })),
+    }
+}
+
+fn origins_of(kept: &Gathered) -> Vec<Origin> {
+    kept.0.lock().unwrap().iter().map(origin_of).collect()
+}
+
+#[test]
+fn test_a_diff_run_marks_a_mutant_of_a_changed_line_diff_line_and_any_other_changed_test() {
+    let kept = Gathered::default();
+    let mut sink = Origins::new(Box::new(kept.clone()), Some(own(&["a", "b"])));
+    sink.document(&mutant_named(Verdict::Killed, "a"));
+    sink.document(&mutant_named(Verdict::NotCalled, "x"));
+    sink.document(&planned_named("b"));
+    sink.document(&planned_named("y"));
+    assert_eq!(
+        origins_of(&kept),
+        [
+            Origin::DiffLine,
+            Origin::ChangedTest,
+            Origin::DiffLine,
+            Origin::ChangedTest
+        ]
+    );
+}
+
+#[test]
+fn test_a_run_with_no_diff_marks_every_mutant_selection_and_passes_other_documents_on() {
+    let kept = Gathered::default();
+    let mut sink = Origins::new(Box::new(kept.clone()), None);
+    sink.document(&started_with(&[]));
+    sink.document(&mutant_named(Verdict::Survived, "a"));
+    sink.document(&planned_named("b"));
+    let docs = kept.0.lock().unwrap();
+    assert_eq!(docs.len(), 3);
+    assert_eq!(origin_of(&docs[1]), Origin::Selection);
+    assert_eq!(origin_of(&docs[2]), Origin::Selection);
+}
+
+#[test]
+fn test_the_origin_is_in_the_json_of_a_decided_mutant() {
+    let kept = Gathered::default();
+    let mut sink = Origins::new(Box::new(kept.clone()), Some(own(&[])));
+    sink.document(&mutant_named(Verdict::Killed, "a"));
+    let text = serde_json::to_string(&kept.0.lock().unwrap()[0]).unwrap();
+    assert!(text.contains(r#""origin":"changed-test""#), "{text}");
+}
+
+fn finished_doc(counts: &[(&str, u32)]) -> Document {
+    Document {
+        event: Some(Event::Finished(finished(counts, &[]))),
+    }
+}
+
+fn viability_of(kept: &Gathered) -> Vec<(Viability, Option<String>)> {
+    kept.0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|d| match &d.event {
+            Some(Event::Finished(f)) => Some((f.viability(), f.viability_reason.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn test_run_finished_says_whether_the_viability_check_ran_and_why_not_when_it_did_not() {
+    let kept = Gathered::default();
+    let mut sink = ViabilityCheck::new(
+        Box::new(kept.clone()),
+        Viability::Skipped,
+        Some("cherenkov-exec-dap-toolchain-baseline-unchecked".to_string()),
+    );
+    sink.document(&mutant_named(Verdict::Killed, "a"));
+    sink.document(&finished_doc(&[("killed", 1)]));
+    assert_eq!(
+        viability_of(&kept),
+        [(
+            Viability::Skipped,
+            Some("cherenkov-exec-dap-toolchain-baseline-unchecked".to_string())
+        )]
+    );
+    assert_eq!(kept.0.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn test_run_finished_of_a_check_that_ran_has_no_reason() {
+    let kept = Gathered::default();
+    let mut sink = ViabilityCheck::new(Box::new(kept.clone()), Viability::Ran, None);
+    sink.document(&finished_doc(&[]));
+    assert_eq!(viability_of(&kept), [(Viability::Ran, None)]);
+    let text = serde_json::to_string(&kept.0.lock().unwrap()[0]).unwrap();
+    assert!(
+        text.contains(r#""viability":"ran","viability_reason":null"#),
+        "{text}"
+    );
+}
+
+#[test]
+fn test_the_text_line_of_a_mutant_names_an_origin_only_when_the_diff_gave_it() {
+    let line =
+        |origin: Origin| out(&mutant(Verdict::Survived, |d| d.origin = origin.into()))[0].clone();
+    assert_eq!(
+        line(Origin::Selection),
+        "0123456789abcdef src/lib.rs:4:5 total aor survived"
+    );
+    assert_eq!(
+        line(Origin::DiffLine),
+        "0123456789abcdef src/lib.rs:4:5 total aor survived (diff-line)"
+    );
+    assert_eq!(
+        line(Origin::ChangedTest),
+        "0123456789abcdef src/lib.rs:4:5 total aor survived (changed-test)"
+    );
+}
+
+#[test]
+fn test_the_plan_listing_of_a_mutant_names_an_origin_only_when_the_diff_gave_it() {
+    let mut doc = planned_named("0123456789abcdef");
+    let Some(Event::Planned(p)) = &mut doc.event else {
+        unreachable!()
+    };
+    p.origin = Origin::ChangedTest.into();
+    assert_eq!(
+        render(&doc, Listed::Planned, None).0,
+        ["0123456789abcdef src/lib.rs:4:5 total aor in-place \"a - b\" (changed-test)"]
+    );
+}
+
+#[test]
+fn test_the_text_summary_says_a_viability_check_that_did_not_run() {
+    let summary = |viability: Viability, reason: Option<&str>| {
+        let f = Finished {
+            viability: viability.into(),
+            viability_reason: reason.map(String::from),
+            ..finished(&[("killed", 1)], &[])
+        };
+        render(
+            &Document {
+                event: Some(Event::Finished(f)),
+            },
+            Listed::Decided,
+            Some(&started("rust", 1)),
+        )
+        .1
+        .remove(0)
+    };
+    assert_eq!(summary(Viability::Ran, None), "rust: 1 mutants; killed 1");
+    assert_eq!(
+        summary(Viability::Skipped, Some("some-code")),
+        "rust: 1 mutants; killed 1; viability check skipped: some-code"
+    );
+    assert_eq!(
+        summary(Viability::Disabled, None),
+        "rust: 1 mutants; killed 1; viability check disabled"
+    );
+}
+
+#[test]
+fn test_the_verdict_file_gives_each_line_its_origin() {
+    let dir = verdict_file_dir();
+    let line = |id: &str| VerdictLine {
+        id: id.to_string(),
+        verdict: Verdict::Killed.into(),
+        ..VerdictLine::default()
+    };
+    let lines = [line("a"), line("b")];
+    let by_selection = dir.join("selection.jsonl");
+    JsonVerdictFile::new(by_selection.clone())
+        .write(&lines)
+        .unwrap();
+    let text = std::fs::read_to_string(&by_selection).unwrap();
+    assert_eq!(text.matches(r#""origin":"selection""#).count(), 2, "{text}");
+    let by_diff = dir.join("diff.jsonl");
+    JsonVerdictFile::new(by_diff.clone())
+        .without_expansions_not_called(own(&["a"]))
+        .write(&lines)
+        .unwrap();
+    let rows: Vec<String> = std::fs::read_to_string(&by_diff)
+        .unwrap()
+        .lines()
+        .map(String::from)
+        .collect();
+    assert!(rows[0].contains(r#""origin":"diff-line""#), "{rows:?}");
+    assert!(rows[1].contains(r#""origin":"changed-test""#), "{rows:?}");
 }

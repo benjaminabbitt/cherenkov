@@ -71,6 +71,16 @@ pub mod names {
         text(&crate::json::ENUM_CHERENKOV_RUN_V1_SELECTION, number)
     }
 
+    /// A `cherenkov.output.v1.Origin`'s name.
+    pub fn origin(number: i32) -> String {
+        text(&crate::json::ENUM_CHERENKOV_OUTPUT_V1_ORIGIN, number)
+    }
+
+    /// A `cherenkov.output.v1.Viability`'s name.
+    pub fn viability(number: i32) -> String {
+        text(&crate::json::ENUM_CHERENKOV_OUTPUT_V1_VIABILITY, number)
+    }
+
     /// A `cherenkov.run.v1.RunStatus`'s name.
     pub fn run_status(number: i32) -> String {
         text(&crate::json::ENUM_CHERENKOV_RUN_V1_RUNSTATUS, number)

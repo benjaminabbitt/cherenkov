@@ -18,6 +18,40 @@ import "io/angzarr/v1/types.proto";
 import "cherenkov/mutant/v1/mutant.proto";
 import "cherenkov/run/v1/run.proto";
 
+// Why a mutant is in the run: which of the run's inputs put it there. It is
+// the run's own fact, known where the run is planned and not recorded in a
+// mutant's stream (a stream is shared by every run that plans the mutant).
+enum Origin {
+  option (io.angzarr.codegen.v1.enumeration) = {json_case: JSON_CASE_KEBAB};
+
+  ORIGIN_UNSPECIFIED = 0;
+  // Its span touches a line the `--in-diff` diff adds.
+  ORIGIN_DIFF_LINE = 1;
+  // Planned by the changed-test expansion of an `--in-diff` run: judged by
+  // the changed tests alone.
+  ORIGIN_CHANGED_TEST = 2;
+  // The run has no `--in-diff`: its selection (`-f`, `-e`, `-F`, or the
+  // whole project) put it there.
+  ORIGIN_SELECTION = 3;
+}
+
+// Whether the run asked rustc which mutants cannot compile (the viability
+// check), and how that went.
+enum Viability {
+  option (io.angzarr.codegen.v1.enumeration) = {json_case: JSON_CASE_KEBAB};
+
+  VIABILITY_UNSPECIFIED = 0;
+  // The check ran (or had nothing to check and ran no compile).
+  VIABILITY_RAN = 1;
+  // The check could not be done; `viability_reason` says why. Mutants
+  // rustc would have rejected were run instead.
+  VIABILITY_SKIPPED = 2;
+  // The run has no Rust part, or no mutant of it to check.
+  VIABILITY_NOT_APPLICABLE = 3;
+  // `--no-viability-check` turned it off.
+  VIABILITY_DISABLED = 4;
+}
+
 // One printed document: whichever event it is, under `event`.
 message Document {
   option (io.angzarr.codegen.v1.message) = {json_names: JSON_NAMES_PROTO};
@@ -75,6 +109,7 @@ message Planned {
   io.angzarr.v1.UUID run = 1;
   google.protobuf.Timestamp at = 2;
   cherenkov.mutant.v1.PlannedMutant mutant = 3 [(io.angzarr.codegen.v1.field) = {json_flatten: true}];
+  Origin origin = 4;
 }
 
 // A test program, prepared.
@@ -154,6 +189,8 @@ message Decided {
   // the other programs named (none, if every program ran every test), so an
   // empty list beside this flag reads "every test", not "no test".
   bool every_test = 12;
+  // Why the mutant is in the run.
+  Origin origin = 13;
 }
 
 // The tests that killed a mutant, and whether that is all of them: a run
@@ -196,6 +233,11 @@ message Finished {
   cherenkov.run.v1.RunStatus status = 6;
   // How many mutants could not be run, by the reason's code.
   map<string, uint32> deficiencies = 7;
+  // The viability check: ran, skipped, not applicable, or disabled.
+  Viability viability = 8;
+  // When it was skipped, the code of the diagnostic that stopped it (the
+  // cause of `cherenkov-cli-notice-viability-skipped`); null otherwise.
+  optional string viability_reason = 9 [(io.angzarr.codegen.v1.field) = {json_null: true}];
 }
 
 // One line of the verdict file (`.cherenkov/verdicts.jsonl`, committed): a
@@ -219,4 +261,6 @@ message VerdictLine {
   optional string mutated = 9 [(io.angzarr.codegen.v1.field) = {json_null: true}];
   // The names of the tests that killed it, sorted.
   repeated string killed_by = 10;
+  // Why the mutant is in the run.
+  Origin origin = 11;
 }
