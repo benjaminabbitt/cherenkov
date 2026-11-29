@@ -530,7 +530,6 @@ version = "0.1.0"
 dependencies = [
  "cherenkov-mutation",
  "cherenkov-run-ports",
- "cherenkov-syntax",
  "jobserver",
 ]
 

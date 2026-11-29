@@ -1,15 +1,17 @@
 //! An executor under a jobserver: each call that runs the program holds a
 //! token, the calls that do not run it pass straight through.
 
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cherenkov_jobserver::{Throttle, Throttled};
+use cherenkov_mutation::edit::Edit;
 use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
 use cherenkov_mutation::id::MutantId;
-use cherenkov_mutation::plan::MutantPlan;
+use cherenkov_mutation::plan::{Action, MutantPlan, Requires};
+use cherenkov_mutation::syntax::{Pos, Span};
 use cherenkov_run_ports::executor::{
     Cancel, Driven, ExecError, MutantExecutor, Recording, Selection,
 };
@@ -93,30 +95,29 @@ impl MutantExecutor for Fake {
 }
 
 fn plan() -> MutantPlan {
-    use cherenkov_run_ports::syntax::SyntaxPort;
-    let syntax = cherenkov_syntax::TreeSitterSyntax::builtin().unwrap();
-    let rust = cherenkov_mutation::syntax::LanguageId::new("rust");
-    let profile = syntax
-        .profiles()
-        .into_iter()
-        .find(|p| p.lang == rust)
-        .unwrap();
-    let file = syntax
-        .analyze(
-            &rust,
-            Path::new("lib.rs"),
-            Arc::from("pub fn f() -> bool { true }\n"),
-        )
-        .unwrap();
-    let mut plan = cherenkov_mutation::plan::plan_file(
-        &file,
-        &profile,
-        &cherenkov_mutation::operator::catalog(),
-    )
-    .plans
-    .remove(0);
-    plan.id = MutantId("0000000000000001".into());
-    plan
+    let at = Pos {
+        byte: 0,
+        line: 1,
+        col: 1,
+    };
+    MutantPlan {
+        id: MutantId("0000000000000001".into()),
+        operator: "stmt",
+        mutation: None,
+        file: PathBuf::from("lib.rs"),
+        function: Some("f".into()),
+        stop_at: at,
+        action: Action::EvalReturn {
+            value_text: "true".into(),
+        },
+        edit: Edit::DeleteStatement,
+        site: Span { start: at, end: at },
+        requires: Requires::empty(),
+        operands: Vec::new(),
+        operand_texts: Vec::new(),
+        original: "x".into(),
+        mutated: None,
+    }
 }
 
 fn budget() -> Budget {
