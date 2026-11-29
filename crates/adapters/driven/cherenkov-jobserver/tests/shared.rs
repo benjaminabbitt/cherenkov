@@ -28,6 +28,26 @@ fn append(log: &Path, line: &str) {
     file.write_all(line.as_bytes()).unwrap();
 }
 
+enum Joined {
+    Shared(cherenkov_jobserver::Throttle),
+    /// What the run said of a jobserver that is not the shared one.
+    Other(String),
+}
+
+/// What `cherenkov run` does at its start: the jobserver its environment
+/// names, else re-execute itself into the machine's shared one.
+fn join(size: usize) -> Joined {
+    match cherenkov_jobserver::from_env(size) {
+        Ok(Some(throttle)) if throttle.shared_at().is_some() => Joined::Shared(throttle),
+        Ok(Some(_)) => Joined::Other("INHERITED".into()),
+        Err(e) => Joined::Other(format!("UNUSABLE {e}")),
+        Ok(None) => match cherenkov_jobserver::reexec_shared() {
+            Some(cause) => Joined::Other(format!("FALLBACK {cause}")),
+            None => Joined::Other("UNUSABLE no join after the re-exec".into()),
+        },
+    }
+}
+
 /// What a run does, by `CHERENKOV_SHARED_TEST_CHILD`:
 /// `hold:THREADS:MS` runs that many workers, each holding for MS and
 /// logging when it started and ended; `grab:N` holds N tokens until
@@ -38,10 +58,20 @@ fn child_is_a_run() {
     let Some(mode) = std::env::var_os(CHILD) else {
         return;
     };
+    eprintln!("STARTED");
     let env = |name: &str| std::env::var(name).unwrap();
     let size: usize = env("SHARED_SIZE").parse().unwrap();
-    let throttle =
-        Arc::new(cherenkov_jobserver::shared(Path::new(&env("SHARED_DIR")), size).unwrap());
+    let throttle = match join(size) {
+        Joined::Shared(throttle) => {
+            eprintln!("AT {}", throttle.shared_at().unwrap().display());
+            Arc::new(throttle)
+        }
+        Joined::Other(said) => {
+            eprintln!("{said}");
+            eprintln!("READY");
+            return;
+        }
+    };
     let log = PathBuf::from(env("SHARED_LOG"));
     let mode = mode.to_string_lossy().to_string();
     let mut parts = mode.split(':');
@@ -102,14 +132,16 @@ impl Drop for Run {
 }
 
 impl Run {
-    fn ready(&mut self) {
-        let mut line = String::new();
+    /// What the run said until `READY`.
+    fn ready(&mut self) -> Vec<String> {
+        let mut said = Vec::new();
         loop {
-            line.clear();
+            let mut line = String::new();
             assert!(self.said.read_line(&mut line).unwrap() > 0, "no READY");
             if line.trim() == "READY" {
-                return;
+                return said;
             }
+            said.push(line.trim().to_string());
         }
     }
 
@@ -142,6 +174,11 @@ fn start(dir: &Path, log: &Path, size: usize, mode: &str) -> Run {
     start_with(dir, log, size, mode, &[])
 }
 
+/// The runtime directory the shared jobserver's `dir` is under.
+fn runtime_of(dir: &Path) -> PathBuf {
+    dir.parent().unwrap().parent().unwrap().to_path_buf()
+}
+
 fn start_with(dir: &Path, log: &Path, size: usize, mode: &str, env: &[(&str, &str)]) -> Run {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
@@ -151,7 +188,7 @@ fn start_with(dir: &Path, log: &Path, size: usize, mode: &str, env: &[(&str, &st
             "--test-threads=1",
         ])
         .env(CHILD, mode)
-        .env("SHARED_DIR", dir)
+        .env("XDG_RUNTIME_DIR", runtime_of(dir))
         .env("SHARED_LOG", log)
         .env("SHARED_SIZE", size.to_string())
         .env_remove("CARGO_MAKEFLAGS")
@@ -205,14 +242,14 @@ fn at_once_of(dir: &Path, log: &Path, size: usize, runs: usize, threads: usize) 
 #[test]
 fn test_two_runs_share_one_budget_whatever_their_workers() {
     let tmp = scratch("two");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     assert_eq!(at_once_of(&dir, &log, 2, 2, 4), 2);
 }
 
 #[test]
 fn test_runs_starting_together_make_one_fifo_sized_once() {
     let tmp = scratch("together");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     assert_eq!(at_once_of(&dir, &log, 3, 6, 3), 3);
     let fifos: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
@@ -225,7 +262,7 @@ fn test_runs_starting_together_make_one_fifo_sized_once() {
 #[test]
 fn test_a_run_killed_holding_tokens_is_repaired_by_the_next_while_another_run_lives() {
     let tmp = scratch("repair");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     let mut keeper = start(&dir, &log, 3, "keep");
     keeper.ready();
     let mut victim = start(&dir, &log, 3, "grab:2");
@@ -238,7 +275,7 @@ fn test_a_run_killed_holding_tokens_is_repaired_by_the_next_while_another_run_li
 #[test]
 fn test_a_run_killed_holding_tokens_leaves_no_shortfall_when_no_other_run_lives() {
     let tmp = scratch("rebuild");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     let mut victim = start(&dir, &log, 3, "grab:2");
     victim.ready();
     victim.kill();
@@ -248,7 +285,7 @@ fn test_a_run_killed_holding_tokens_leaves_no_shortfall_when_no_other_run_lives(
 #[test]
 fn test_a_live_run_holding_tokens_is_not_repaired() {
     let tmp = scratch("live");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     let mut holder = start(&dir, &log, 3, "grab:2");
     holder.ready();
     assert_eq!(at_once_of(&dir, &log, 3, 1, 4), 1, "one token is left");
@@ -258,7 +295,7 @@ fn test_a_live_run_holding_tokens_is_not_repaired() {
 #[test]
 fn test_a_holder_records_its_pid_and_the_tokens_it_holds() {
     let tmp = scratch("record");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     let mut holder = start(&dir, &log, 3, "grab:2");
     holder.ready();
     let pid = holder.child.id();
@@ -278,7 +315,7 @@ fn test_a_holder_records_its_pid_and_the_tokens_it_holds() {
 #[test]
 fn test_the_directory_is_the_users_alone() {
     let tmp = scratch("mode");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     let mut keeper = start(&dir, &log, 2, "keep");
     keeper.ready();
     let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
@@ -306,7 +343,7 @@ fn test_the_directory_is_under_the_runtime_directory_else_a_directory_for_the_ui
 #[test]
 fn test_the_run_names_the_shared_jobserver_to_its_children_keeping_the_flags_it_had() {
     let tmp = scratch("env");
-    let (dir, log) = (tmp.join("js"), tmp.join("log"));
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
     let fifo = format!("--jobserver-auth=fifo:{}", dir.join("fifo").display());
     let mut plain = start(&dir, &log, 2, "env");
     assert_eq!(
@@ -318,4 +355,136 @@ fn test_the_run_names_the_shared_jobserver_to_its_children_keeping_the_flags_it_
     // Cargo's variable is the one the crate reads first, so it carries it.
     let mut cargo = start_with(&dir, &log, 2, "env", &[("CARGO_MAKEFLAGS", "-k")]);
     assert_eq!(cargo.environment()[1], format!("CARGO_MAKEFLAGS=-k {fifo}"));
+}
+
+fn fifo_at(path: &Path) {
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+}
+
+#[test]
+fn test_a_run_with_no_jobserver_executes_itself_once_into_the_shared_one() {
+    let tmp = scratch("reexec");
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
+    let mut run = start(&dir, &log, 2, "keep");
+    let said = run.ready();
+    assert_eq!(
+        said.iter().filter(|l| *l == "STARTED").count(),
+        2,
+        "{said:?}"
+    );
+    assert!(said.contains(&format!("AT {}", dir.display())), "{said:?}");
+}
+
+#[test]
+fn test_a_run_whose_shared_jobserver_cannot_be_made_goes_on_with_no_shared_budget() {
+    let tmp = scratch("fallback");
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
+    // A runtime directory that is a file: nothing can be made under it.
+    std::fs::write(tmp.join("cherenkov"), "").unwrap();
+    let mut run = start(&dir, &log, 2, "keep");
+    let said = run.ready();
+    assert_eq!(
+        said.iter().filter(|l| *l == "STARTED").count(),
+        1,
+        "{said:?}"
+    );
+    assert!(
+        said.iter()
+            .any(|l| l.starts_with("FALLBACK the shared jobserver at")),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn test_a_run_re_executed_that_still_names_no_jobserver_is_not_executed_again() {
+    let tmp = scratch("again");
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
+    let mut run = start_with(
+        &dir,
+        &log,
+        2,
+        "keep",
+        &[("CHERENKOV_SHARED_JOBSERVER_EXEC", "1")],
+    );
+    let said = run.ready();
+    assert_eq!(
+        said.iter().filter(|l| *l == "STARTED").count(),
+        1,
+        "{said:?}"
+    );
+    assert!(said.iter().any(|l| l.starts_with("UNUSABLE")), "{said:?}");
+}
+
+#[test]
+fn test_a_stray_marker_with_no_jobserver_does_not_skip_the_join_or_point_it_elsewhere() {
+    let tmp = scratch("stray");
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
+    let elsewhere = tmp.join("elsewhere");
+    let mut run = start_with(
+        &dir,
+        &log,
+        2,
+        "keep",
+        &[("CHERENKOV_SHARED_JOBSERVER", elsewhere.to_str().unwrap())],
+    );
+    let said = run.ready();
+    assert!(said.contains(&format!("AT {}", dir.display())), "{said:?}");
+    assert!(!elsewhere.exists());
+}
+
+#[test]
+fn test_a_marker_beside_a_jobserver_it_does_not_name_leaves_that_jobserver_inherited() {
+    let tmp = scratch("foreign");
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
+    let foreign = tmp.join("foreign-fifo");
+    fifo_at(&foreign);
+    let flags = format!("--jobserver-auth=fifo:{}", foreign.display());
+    // The marker names the right directory, but the environment names another fifo.
+    let mut first = start(&dir, &log, 2, "keep");
+    first.ready();
+    for marker in [dir.to_str().unwrap(), tmp.to_str().unwrap()] {
+        let mut run = start_with(
+            &dir,
+            &log,
+            2,
+            "keep",
+            &[
+                ("CHERENKOV_SHARED_JOBSERVER", marker),
+                ("MAKEFLAGS", &flags),
+            ],
+        );
+        let said = run.ready();
+        assert!(
+            said.contains(&"INHERITED".to_string()),
+            "{marker}: {said:?}"
+        );
+        assert_eq!(
+            said.iter().filter(|l| *l == "STARTED").count(),
+            1,
+            "{said:?}"
+        );
+    }
+}
+
+#[test]
+fn test_a_marker_whose_fifo_is_not_a_fifo_is_no_marker() {
+    let tmp = scratch("notfifo");
+    let (dir, log) = (tmp.join("cherenkov/jobserver"), tmp.join("log"));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // A regular file where the fifo should be, named as a fifo jobserver.
+    std::fs::write(dir.join("fifo"), "++").unwrap();
+    let flags = format!("--jobserver-auth=fifo:{}", dir.join("fifo").display());
+    let mut run = start_with(
+        &dir,
+        &log,
+        2,
+        "keep",
+        &[
+            ("CHERENKOV_SHARED_JOBSERVER", dir.to_str().unwrap()),
+            ("MAKEFLAGS", &flags),
+        ],
+    );
+    let said = run.ready();
+    assert!(said.contains(&"INHERITED".to_string()), "{said:?}");
 }

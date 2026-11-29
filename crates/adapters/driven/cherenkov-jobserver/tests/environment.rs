@@ -37,7 +37,7 @@ fn child_reports_the_workers_at_once() {
     if std::env::var_os(CHILD).is_none() {
         return;
     }
-    let said = match cherenkov_jobserver::from_env() {
+    let said = match cherenkov_jobserver::from_env(1) {
         Ok(Some(throttle)) => format!("most={}", most_at_once(&Arc::new(throttle), 6)),
         Ok(None) => "none".to_string(),
         Err(_) => "unusable".to_string(),

@@ -173,12 +173,22 @@ a time) that is lost until the next run that finds no other alive rebuilds
 the fifo; a token is never returned twice. Tokens that make, cargo or ninja
 took from the fifo themselves are theirs, not repaired, and nothing repairs
 until a run joins (a run already waiting is not woken by another's death).
-To reset it, end every run and delete the directory. The `jobserver` crate
-joins a fifo only through the environment, so `joined_fifo` sets the
-variable (`std::env::set_var`, `unsafe` in edition 2024, called before the
-run starts a thread) and then calls `from_env_ext`: two `unsafe` operations
-under the one `allow` in `cherenkov-jobserver/src/lib.rs`, which the test
-counts as one site.
+To reset it, end every run and delete the directory. The `jobserver` crate joins a
+fifo only through the environment, and a process cannot change its own
+safely (`set_var` is `unsafe`), so a run that inherited none makes the
+directory and fifo and replaces itself with itself (`CommandExt::exec`: same
+argv, working directory and environment) with the fifo in `MAKEFLAGS` (or
+`CARGO_MAKEFLAGS` when set) and `CHERENKOV_SHARED_JOBSERVER=<dir>`; the new
+process joins it at its start through the same `from_env_ext` as any
+inherited jobserver (the workspace's one `unsafe` operation), and as the
+shared one's member when the marker is valid: it must equal this user's
+directory, which must be the user's own and `0700`, its `fifo` must be a fifo
+the user owns, and the variable the crate read must name exactly that fifo; a
+stray marker is ignored. A re-executed run that does not end in a join is not
+re-executed again (`CHERENKOV_SHARED_JOBSERVER_EXEC`) and says so. If the
+directory cannot be made or the exec fails, the run goes on with no shared
+budget and says so (`the machine's shared jobserver cannot be used`). The
+re-execution starts the program twice, before anything is printed or opened.
 
 The store file is stamped with the wire version that wrote its rows (angzarr's
 migration 0009): opening an older store backs it up beside it

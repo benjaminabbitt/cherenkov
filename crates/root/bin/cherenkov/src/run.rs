@@ -892,53 +892,53 @@ fn default_facts(
 /// What joining the make jobserver the environment names came to.
 static JOBSERVER: OnceLock<Result<Option<Arc<Throttle>>, String>> = OnceLock::new();
 
+/// Why the machine's shared jobserver could not be had, when it could not.
+static SHARED_FAILED: OnceLock<String> = OnceLock::new();
+
+/// The tokens of the machine's shared jobserver for a run: its cores.
+fn shared_size() -> usize {
+    std::thread::available_parallelism().map_or(1, usize::from)
+}
+
 /// Join the make jobserver the environment names (`CARGO_MAKEFLAGS`,
-/// `MAKEFLAGS`), if it names one. Called first in `main`: the descriptors it
-/// names are taken over before the process opens any of its own.
+/// `MAKEFLAGS`), if it names one; it may be the machine's shared one, which
+/// `join_shared_jobserver` re-executed the process into. Called first in
+/// `main`: the descriptors it names are taken over before the process opens
+/// any of its own.
 pub fn join_jobserver() {
-    let joined = cherenkov_jobserver::from_env()
+    let joined = cherenkov_jobserver::from_env(shared_size())
         .map(|found| found.map(Arc::new))
         .map_err(|e| e.to_string());
     let _ = JOBSERVER.set(joined);
 }
 
-/// The per-user shared jobserver, joined when the environment named none.
-static SHARED: OnceLock<Result<SharedJobserver, String>> = OnceLock::new();
-
-/// The shared jobserver joined: its budget, size in tokens and directory.
-struct SharedJobserver {
-    throttle: Arc<Throttle>,
-    size: u64,
-    path: String,
-}
-
-/// Join the shared jobserver, as the run starts, unless the environment
-/// named a jobserver (that one takes precedence, usable or not): every run
-/// on the machine then shares one budget, sized to its cores. Called before
-/// the run starts a thread: it names the jobserver to the builds it starts.
+/// With no jobserver in the environment, replace the process with itself
+/// joined to the machine's shared one (every run on the machine then shares
+/// one budget, sized to its cores): returns only if that failed, which the
+/// run says and goes on without a shared budget. Called as the run starts,
+/// before anything is printed or opened.
 pub fn join_shared_jobserver() {
     if !matches!(JOBSERVER.get(), Some(Ok(None))) {
         return;
     }
-    let dir = cherenkov_jobserver::default_location();
-    let size = std::thread::available_parallelism().map_or(1, usize::from);
-    let joined = cherenkov_jobserver::shared(&dir, size)
-        .map(|throttle| SharedJobserver {
-            throttle: Arc::new(throttle),
-            size: size as u64,
-            path: dir.display().to_string(),
-        })
-        .map_err(|e| e.to_string());
-    let _ = SHARED.set(joined);
+    if let Some(cause) = cherenkov_jobserver::reexec_shared() {
+        let _ = SHARED_FAILED.set(cause);
+    }
 }
 
 /// The jobserver joined, when there is one: the workers each run on a token
 /// of it. Says when it applies, and when it names one that could not be
 /// joined; with none, the workers are `--jobs` or the machine's.
 fn jobserver_budget(say: &Say) -> Option<Arc<Throttle>> {
-    match (JOBSERVER.get(), SHARED.get()) {
+    match (JOBSERVER.get(), SHARED_FAILED.get()) {
         (Some(Ok(Some(throttle))), _) => {
-            say.say(&Notice::Jobserver);
+            say.say(&match throttle.shared_at() {
+                Some(path) => Notice::SharedJobserver {
+                    path: path.display().to_string(),
+                    size: shared_size() as u64,
+                },
+                None => Notice::Jobserver,
+            });
             Some(throttle.clone())
         }
         (Some(Err(cause)), _) => {
@@ -947,14 +947,7 @@ fn jobserver_budget(say: &Say) -> Option<Arc<Throttle>> {
             });
             None
         }
-        (_, Some(Ok(shared))) => {
-            say.say(&Notice::SharedJobserver {
-                path: shared.path.clone(),
-                size: shared.size,
-            });
-            Some(shared.throttle.clone())
-        }
-        (_, Some(Err(cause))) => {
+        (_, Some(cause)) => {
             say.say(&Notice::SharedJobserverUnusable {
                 cause: cause.clone(),
             });

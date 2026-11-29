@@ -14,14 +14,14 @@ mod ledger;
 mod shared;
 mod throttled;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-use jobserver::{Acquired, Client, FromEnvErrorKind, HelperThread};
+use jobserver::{Acquired, Client, FromEnv, FromEnvErrorKind, HelperThread};
 
 use ledger::Ledger;
-pub use shared::{default_location, location, shared};
+pub use shared::{default_location, location, reexec_shared};
 pub use throttled::Throttled;
 
 /// Why a jobserver the environment names could not be joined.
@@ -43,17 +43,27 @@ impl std::error::Error for Unusable {}
 /// (closed or non-pipe descriptors, a path that does not open) is an error:
 /// the run goes on without a budget and says so.
 ///
+/// One it names may be the shared jobserver this process was re-executed
+/// into ([`reexec_shared`]): the marker says so and is validated
+/// ([`shared::marked`]), and then the run joins it as a member ([`shared`]
+/// module: `size` tokens when it makes the fifo) and its [`Throttle`] says
+/// where ([`Throttle::shared_at`]).
+///
 /// Call it once, early (the run does, before it opens anything of its own).
-pub fn from_env() -> Result<Option<Throttle>, Unusable> {
-    match inherited() {
-        Ok(client) => Throttle::new(client).map(Some).map_err(|e| Unusable {
-            cause: e.to_string(),
-        }),
+pub fn from_env(size: usize) -> Result<Option<Throttle>, Unusable> {
+    let found = inherited();
+    let unusable = |cause: String| Unusable { cause };
+    match found.client {
+        Ok(client) => match shared::marked(found.var.as_ref()) {
+            Some(dir) => shared::enter(&dir, client, size.max(1)),
+            None => Throttle::new(client).map_err(|e| unusable(e.to_string())),
+        }
+        .map(Some),
         Err(e) => match e.kind() {
-            FromEnvErrorKind::NoEnvVar | FromEnvErrorKind::NoJobserver => Ok(None),
-            _ => Err(Unusable {
-                cause: e.to_string(),
-            }),
+            FromEnvErrorKind::NoEnvVar | FromEnvErrorKind::NoJobserver => {
+                shared::after_reexec().map_or(Ok(None), |cause| Err(unusable(cause)))
+            }
+            _ => Err(unusable(e.to_string())),
         },
     }
 }
@@ -70,7 +80,7 @@ pub fn from_env() -> Result<Option<Throttle>, Unusable> {
 /// descriptors passed down, if any. It is ok to call this function any
 /// number of times."
 #[allow(unsafe_code)]
-fn inherited() -> Result<Client, jobserver::FromEnvError> {
+fn inherited() -> FromEnv {
     // SAFETY: the process joins the jobserver once, at the start of a run,
     // before it opens any file of its own (`from_env`'s caller is the run's
     // start: the store, the build and the debuggers all come after). The
@@ -78,38 +88,7 @@ fn inherited() -> Result<Client, jobserver::FromEnvError> {
     // parent passed, not ones this process has since opened, so taking
     // ownership of them is sound. `check_pipe` makes the crate refuse a
     // descriptor that is not a pipe.
-    unsafe { Client::from_env_ext(true).client }
-}
-
-/// The jobserver of the fifo at `path`, joined by the `jobserver` crate,
-/// which joins only what the environment names: the process's own
-/// environment is made to name it (`--jobserver-auth=fifo:PATH`, appended to
-/// the variable the crate reads first: `CARGO_MAKEFLAGS` if set, else
-/// `MAKEFLAGS`), which is also what the cargo builds and test programs the
-/// run starts inherit, so they join it too. Any other flags in the variable
-/// stay. Called once, in a process that has started no thread.
-///
-/// The same site as [`inherited`]: the `allow` below covers both of its
-/// `unsafe` operations, the process's environment and the crate's call.
-#[allow(unsafe_code)]
-fn joined_fifo(path: &Path) -> Result<Client, Unusable> {
-    let variable = if std::env::var_os("CARGO_MAKEFLAGS").is_some() {
-        "CARGO_MAKEFLAGS"
-    } else {
-        "MAKEFLAGS"
-    };
-    let flags = std::env::var(variable).unwrap_or_default();
-    let flags = format!("{flags} --jobserver-auth=fifo:{}", path.display());
-    // SAFETY: `set_var` is unsound only while another thread reads or
-    // writes the environment. The caller is a process that has started no
-    // thread of its own (the run's start, before the store, the bus, the
-    // build or the debuggers), as `inherited`'s is.
-    unsafe { std::env::set_var(variable, flags.trim_start()) };
-    // SAFETY: a fifo is opened by path, not taken over from a descriptor
-    // number: no descriptor of the process is assumed to be anything.
-    unsafe { Client::from_env_ext(true).client }.map_err(|e| Unusable {
-        cause: e.to_string(),
-    })
+    unsafe { Client::from_env_ext(true) }
 }
 
 /// A token a worker runs on.
@@ -197,6 +176,8 @@ pub struct Throttle {
     helper: Mutex<HelperThread>,
     /// Keeps the run's place in the shared jobserver's ledger while it lives.
     _ledger: Option<Arc<Ledger>>,
+    /// The shared jobserver's directory, when this is a member of it.
+    shared: Option<PathBuf>,
 }
 
 /// The right to run one worker. Dropping it gives the token back.
@@ -215,8 +196,15 @@ impl Throttle {
     /// A budget of the shared jobserver: no implicit token (the run is not
     /// under a job of any other client), so every worker runs on one of its
     /// tokens, which `ledger` records.
-    fn recorded(client: Client, ledger: Arc<Ledger>) -> std::io::Result<Throttle> {
-        Throttle::build(client, false, Some(ledger))
+    fn recorded(client: Client, ledger: Arc<Ledger>, dir: PathBuf) -> std::io::Result<Throttle> {
+        let mut throttle = Throttle::build(client, false, Some(ledger))?;
+        throttle.shared = Some(dir);
+        Ok(throttle)
+    }
+
+    /// The directory of the shared jobserver this budget is a member of.
+    pub fn shared_at(&self) -> Option<&Path> {
+        self.shared.as_deref()
     }
 
     fn build(
@@ -240,6 +228,7 @@ impl Throttle {
             tokens,
             helper: Mutex::new(helper),
             _ledger: ledger,
+            shared: None,
         })
     }
 
