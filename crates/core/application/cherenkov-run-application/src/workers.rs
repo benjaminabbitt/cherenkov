@@ -23,7 +23,9 @@ use crate::reason::Reason;
 const FIRST_RUN: Duration = Duration::from_secs(120);
 
 /// Debugger sessions a worker keeps open at once. A session on a large
-/// test binary holds about four times the binary's size in memory, and a
+/// test binary holds about four times the binary's size in memory (the
+/// debugger's, up to about two and a half times, and the line table the
+/// executor reads of it, about one and a half), and a
 /// worker that has touched every program of a workspace would hold one for
 /// each.
 pub const SESSIONS_PER_WORKER: usize = 2;

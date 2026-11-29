@@ -143,6 +143,20 @@ of the inherited descriptors; its `// SAFETY:` comment says why that holds
 own). `unsafe_code` is `deny` in the workspace lints, that function carries
 the only `allow`, and `tests/unsafe_sites.rs` of that crate counts it.
 
+Debugger sessions are bounded by the same budget in every phase. Preparation
+prepares `--jobs` programs at once, each on its own thread, and closes a
+program's session the moment its baseline and recording are done, so no more
+than `--jobs` sessions are open while preparing, however many programs a
+workspace has. A worker keeps at most `SESSIONS_PER_WORKER` (2) sessions open
+while it runs mutants, least recently used closed first, so a run holds at most
+`--jobs` times 2. Closing a session also frees the line table and layouts the
+executor read of the binary (hundreds of megabytes for a large test binary,
+read again if the program is used again). `machine_jobs` sizes a worker as
+`SESSIONS_PER_WORKER` times four times the largest test binary: the debugger
+(measured up to about 2.5 times the binary) and that line table (about 1.5).
+The token of a jobserver is held for the baseline and the recording as for a
+mutant (`Throttled`).
+
 The store file is stamped with the wire version that wrote its rows (angzarr's
 migration 0009): opening an older store backs it up beside it
 (`runs.sqlite.pre-<level>-<time>`), migrates it and maps its pages on read; a
