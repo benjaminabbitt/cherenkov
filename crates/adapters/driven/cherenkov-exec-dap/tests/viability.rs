@@ -734,3 +734,157 @@ fn test_without_a_shared_target_directory_the_scratch_copy_is_in_the_workspace_s
     let got = scratch_dir_in(None, Path::new("/work/a"));
     assert!(got.starts_with("/work/a/target"), "{got:?}");
 }
+
+#[test]
+fn test_a_check_leaves_no_copy_of_the_project_behind_whether_it_succeeds_or_fails() {
+    use cherenkov_exec_dap::viability::{check, scratch_dir_in};
+    let ok = workspace("leaves-ok");
+    let cs = [candidate_at(LIB, "{ 1 }", "{ 2 }")];
+    let tree_of = |dir: &Path| {
+        scratch_dir_in(std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from), dir).join("tree")
+    };
+    check(
+        Path::new("cargo"),
+        &ok,
+        &ok.join("member"),
+        &[],
+        &cs,
+        &mut |_| {},
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(!tree_of(&ok).exists(), "a copy of the project was kept");
+
+    let broken = workspace("leaves-broken");
+    let text = format!("{LIB}pub fn e() -> u8 {{ nope }}\n");
+    std::fs::write(broken.join("member/src/lib.rs"), &text).unwrap();
+    let cs = [candidate_at(&text, "{ 4 }", "{ 5 }")];
+    check(
+        Path::new("cargo"),
+        &broken,
+        &broken.join("member"),
+        &[],
+        &cs,
+        &mut |_| {},
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(!tree_of(&broken).exists(), "a copy was kept after an error");
+}
+
+/// An executor whose recording finds no test calling any function it is
+/// asked about, and which notes the plans it was asked about.
+struct Uncalled(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl MutantExecutor for Uncalled {
+    fn run(
+        &mut self,
+        _: &cherenkov_mutation::plan::MutantPlan,
+        _: Budget,
+    ) -> Result<Observed, ExecError> {
+        unreachable!("a mutant nothing calls is not run")
+    }
+    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        unreachable!("no baseline here")
+    }
+    fn driven(
+        &mut self,
+        plans: &[cherenkov_mutation::plan::MutantPlan],
+        _: Budget,
+    ) -> Result<Option<Vec<cherenkov_run_ports::executor::Driven>>, ExecError> {
+        self.0
+            .lock()
+            .unwrap()
+            .extend(plans.iter().map(|p| p.id.0.clone()));
+        Ok(Some(vec![
+            cherenkov_run_ports::executor::Driven::NotCalled;
+            plans.len()
+        ]))
+    }
+}
+
+#[test]
+fn test_a_mutant_rustc_rejects_is_asked_for_its_outcome_though_no_test_calls_it() {
+    use cherenkov_exec_dap::viability::RustcRejects;
+    use cherenkov_run_ports::executor::Driven;
+    let rejected = std::sync::Arc::new(HashMap::from([(
+        cherenkov_mutation::id::MutantId("bad".into()),
+        "error[E0277]: no Default".to_string(),
+    )]));
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut executor = RustcRejects::new(Uncalled(asked.clone()), rejected);
+    let budget = Budget::for_mutant(std::time::Duration::ZERO);
+    let plans = [plan_of("bad"), plan_of("fine")];
+    assert_eq!(
+        executor.driven(&plans, budget).unwrap(),
+        Some(vec![Driven::Every, Driven::NotCalled]),
+        "the rejected one is not called, but unviable first: the run layer asks for it"
+    );
+    let recording = executor.recording(&plans, budget).unwrap();
+    assert_eq!(
+        recording.driven,
+        Some(vec![Driven::Every, Driven::NotCalled])
+    );
+    assert_eq!(
+        *asked.lock().unwrap(),
+        ["fine", "fine"],
+        "the debugger is not asked about what rustc rejects"
+    );
+}
+
+#[test]
+fn test_a_scratch_directory_in_a_shared_target_has_no_percent_sign_in_its_path() {
+    use cherenkov_exec_dap::viability::scratch_dir_in;
+    let got = scratch_dir_in(
+        Some(PathBuf::from("/shared/target")),
+        Path::new("/work/a b/c"),
+    );
+    assert!(!got.to_string_lossy().contains('%'), "{got:?}");
+    assert_ne!(
+        got,
+        scratch_dir_in(
+            Some(PathBuf::from("/shared/target")),
+            Path::new("/work/a b_c")
+        ),
+        "two workspaces keep two scratch directories"
+    );
+}
+
+#[test]
+fn test_a_procedural_macro_dependency_is_checked_in_the_scratch_directory_of_a_shared_target() {
+    use cherenkov_exec_dap::viability::scratch_dir_in;
+    let dir = TestDir::new("viability-proc-macro");
+    let (ws, shared) = (dir.join("ws"), dir.join("shared"));
+    std::fs::create_dir_all(ws.join("m/src")).unwrap();
+    std::fs::create_dir_all(ws.join("app/src")).unwrap();
+    std::fs::write(
+        ws.join("m/Cargo.toml"),
+        "[package]\nname = \"m\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[lib]\nproc-macro = true\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("m/src/lib.rs"),
+        "#[proc_macro]\npub fn id(i: proc_macro::TokenStream) -> proc_macro::TokenStream { i }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join("app/Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\nm = { path = \"../m\" }\n",
+    )
+    .unwrap();
+    std::fs::write(ws.join("app/src/lib.rs"), "pub fn one() -> u8 { 1 }\n").unwrap();
+    // The directory a check builds in under a shared target directory: a
+    // linker is given the path of the proc-macro library it writes there.
+    let target = scratch_dir_in(Some(shared), &ws).join("target");
+    let out = std::process::Command::new("cargo")
+        .args(["check", "--offline"])
+        .env("CARGO_TARGET_DIR", &target)
+        .current_dir(ws.join("app"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

@@ -99,18 +99,20 @@ fn test_a_run_on_another_store_or_on_none_is_not_held_up_by_the_lock() {
     let dir = scratch("bypass");
     let held = dir.join("held.sqlite");
     let _held = acquire(&held).unwrap();
-    // No cargo: each run gets as far as looking for the tool, past the lock.
+    // No cargo, and a named gdb, so the host's own gdb (or its absence, as on
+    // CI) does not decide where the run stops: each run gets past the lock to
+    // spawning cargo.
     let nowhere = "/nonexistent/cargo";
     for args in [
         vec!["--store", dir.join("other.sqlite").to_str().unwrap()],
         vec!["--ephemeral", "--store", held.to_str().unwrap()],
     ] {
         let mut args = args;
-        args.extend(["--cargo", nowhere]);
+        args.extend(["--cargo", nowhere, "--gdb", "/nonexistent/gdb"]);
         let out = run(&args);
         let said = stderr(&out);
         assert!(!said.contains("in use"), "{args:?}: {said}");
-        assert!(said.contains("cargo"), "{args:?}: {said}");
+        assert!(said.contains(nowhere), "{args:?}: {said}");
     }
     assert!(
         !holder_file(&dir.join("other.sqlite")).exists(),

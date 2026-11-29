@@ -41,7 +41,7 @@ use crate::changed_tests::{ChangedTest, changed_tests, libtest_names};
 use crate::checkout::{Snapshot, written_since};
 use crate::phases::Phases;
 use crate::selection::{Selection, plan_selected};
-use crate::test_scope::{Scope, records_changed_tests_only};
+use crate::test_scope::{Scope, TestPackages, records_changed_tests_only};
 use crate::unrun;
 use cherenkov_cli::error::CliError;
 use cherenkov_cli::notice::{Notice, Say, tenths};
@@ -90,6 +90,32 @@ pub fn in_diff(
         .into_iter()
         .filter(|p| added.touches_below(&below, &p.file, p.site.start.line, p.site.end.line))
         .collect())
+}
+
+/// What `plan --in-diff` lists: [`in_diff`]'s plans, and, as a run does,
+/// every function of the packages whose tests the diff changes (their
+/// mutants are judged by the changed tests). Only a diff that changes a
+/// Rust test needs the workspace's packages, so only then is cargo asked.
+pub fn planned_in_diff(
+    plans: Vec<MutantPlan>,
+    file: &Path,
+    root: &Path,
+    tests: &TestPackages,
+) -> Result<Vec<MutantPlan>, CliError> {
+    let text = std::fs::read_to_string(file).map_err(|e| unreadable(file, &e))?;
+    let changed = tests_changed_by(&text, root);
+    let narrowed = in_diff(plans.clone(), file, root)?;
+    if changed.is_empty() {
+        return Ok(narrowed);
+    }
+    let cargo = find_tool(None, "cargo")?;
+    let Ok(packages) = workspace_packages(&cargo, root) else {
+        return Ok(narrowed);
+    };
+    let canonical = root.canonicalize().map_err(|e| unreadable(root, &e))?;
+    let scope = Scope::of(tests, &narrowed, &packages, &canonical)
+        .with_changed_tests(&changed, &plans, &packages, &canonical);
+    Ok(scope.plans_to_run(narrowed, &plans))
 }
 
 /// `root`'s path from its git repository's root (empty at the root, or
@@ -366,10 +392,12 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
                     )
                     .with_default_facts(facts.clone())
                     .with_toolchain(support_toolchain);
-                let executor = RustcRejects::new(executor, rejected.clone());
                 let judging = OnlyJudged::new(executor, routed.judged.clone())
                     .with_changed(routed.only_changed.clone(), routed.changed.clone());
-                let executor = NotRun::new(judging, reasons.clone());
+                // Outside the routing: rustc's rejection is unviable in every
+                // program, also in one that is not asked to judge the mutant.
+                let checked = RustcRejects::new(judging, rejected.clone());
+                let executor = NotRun::new(checked, reasons.clone());
                 match &budget {
                     Some(throttle) => Box::new(Throttled::new(executor, throttle.clone())),
                     None => Box::new(executor) as Box<dyn MutantExecutor + Send>,
