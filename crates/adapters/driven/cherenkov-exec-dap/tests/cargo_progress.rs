@@ -5,8 +5,9 @@
 //! that only the progress callback creates, so a caller that reads cargo's
 //! output only at its end makes the fake fail instead of passing by timing.
 
+mod fake_tool;
+
 use std::cell::RefCell;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use cherenkov_exec_dap::progress::Compiling;
@@ -14,10 +15,6 @@ use cherenkov_exec_dap::toolchain::{build_rust_test_programs_with, rust_code_fil
 use cherenkov_exec_dap::viability::{Candidate, check};
 use cherenkov_mutation::id::MutantId;
 use test_dir::TestDir;
-
-/// One fake at a time: a script being written must not be inherited open by
-/// another test's child process ("text file busy").
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const ARTIFACT: &str = r#"{"reason":"compiler-artifact","package_id":"p 0.1.0","target":{"name":"first"},"profile":{"test":false},"executable":null}"#;
 const TEST: &str = r#"{"reason":"compiler-artifact","package_id":"a 0.1.0","target":{"name":"a"},"manifest_path":"/w/a/Cargo.toml","profile":{"test":true},"executable":"/t/a-1"}"#;
@@ -31,14 +28,12 @@ fn gated_cargo(dir: &Path, gate: &Path) -> PathBuf {
         gate = gate.display(),
         root = dir.display()
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fake_tool::install(&path, &script);
     path
 }
 
 #[test]
 fn test_the_build_says_a_crate_is_compiled_before_cargo_exits() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = TestDir::new("progress");
     let root = dir.path().to_path_buf();
     let gate = root.join("gate");
@@ -62,7 +57,6 @@ fn test_the_build_says_a_crate_is_compiled_before_cargo_exits() {
 
 #[test]
 fn test_the_viability_check_says_a_crate_is_compiled_before_cargo_exits() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = TestDir::new("progress");
     let root = dir.path().to_path_buf();
     std::fs::write(root.join("Cargo.toml"), "").unwrap();
@@ -103,7 +97,6 @@ fn test_the_viability_check_says_a_crate_is_compiled_before_cargo_exits() {
 
 #[test]
 fn test_the_source_facts_check_says_a_crate_is_compiled_before_cargo_exits() {
-    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let dir = TestDir::new("progress");
     let root = dir.path().to_path_buf();
     let gate = root.join("gate");
