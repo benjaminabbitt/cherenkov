@@ -70,14 +70,14 @@ pub fn executables(plans: &[MutantPlan]) -> Vec<cherenkov_run_domain::Executable
         .collect()
 }
 
-/// Serve both policies on a bus over `core`'s store until it is idle: one
+/// Serve both policies on a bus over `core`'s store to the heads of its streams: one
 /// pass of what they owe. A bus built here is a process starting.
 pub async fn serve_policies(core: &Core) {
     let policies = vec![
         Subscription::policy(NonZeroUsize::MIN, BusPolicy::new(FanOut)),
         Subscription::policy(NonZeroUsize::MIN, BusPolicy::new(FanIn)),
     ];
-    core.serve(policies, &mut |_| false).await.unwrap();
+    core.drain(policies, &mut |_| {}).await.unwrap();
 }
 
 /// `n` mutants, each a copy of one of the two plans under an id of its own:

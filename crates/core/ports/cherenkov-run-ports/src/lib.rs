@@ -18,7 +18,7 @@ pub mod syntax;
 use std::future::Future;
 
 use angzarr_embedded::BusPolicy;
-use angzarr_embedded::angzarr_bus::{Served, Subscription};
+use angzarr_embedded::angzarr_bus::{Served, Stop, Subscription};
 use angzarr_embedded::angzarr_ports::CommitWait;
 use angzarr_embedded::angzarr_router::router::DynProjectorHandler;
 use angzarr_embedded::markup::{DomainMessage, pack_message};
@@ -182,19 +182,35 @@ pub trait Purging: Edge {
     ) -> impl Future<Output = Result<u64, EdgeError>> + Send;
 }
 
+/// What a serve reports as each delivery settles (angzarr's bus report),
+/// called one at a time from whichever task settled it.
+pub type Settled<'r> = angzarr_embedded::angzarr_bus::Report<'r>;
+
 /// The core serving the bus: the root builds the bus over the core's store
 /// with the clock, timer and retry it owns.
 pub trait Serving: Edge {
-    /// Serve `subscriptions` until `more` says no. `more` is asked each
-    /// time the bus is idle, with what it served since it was last asked.
+    /// Serve `subscriptions` until `stop` fires, then drain: take no new
+    /// delivery, settle what is in flight and record the positions. `report`
+    /// is called as each delivery settles, and may fire the handle of `stop`.
     /// Dropping the future stops serving where it is, as a crash does: what
     /// the stored positions do not cover is handed again to whatever serves
     /// next.
     fn serve<'a>(
         &'a self,
         subscriptions: Subscriptions,
-        more: &'a mut (dyn FnMut(&Served) -> bool + Send),
-    ) -> impl Future<Output = Result<(), EdgeError>> + 'a;
+        stop: Stop,
+        report: &'a mut (dyn FnMut(&Settled<'_>) + Send),
+    ) -> impl Future<Output = Result<Served, EdgeError>> + 'a;
+
+    /// Serve `subscriptions` until each has handled every event its streams
+    /// held when this was called, from its stored position, and stop: what
+    /// is there now, for a run that prints what was recorded. `report` is
+    /// called as in [`Serving::serve`].
+    fn drain<'a>(
+        &'a self,
+        subscriptions: Subscriptions,
+        report: &'a mut (dyn FnMut(&Settled<'_>) + Send),
+    ) -> impl Future<Output = Result<Served, EdgeError>> + 'a;
 }
 
 #[cfg(test)]

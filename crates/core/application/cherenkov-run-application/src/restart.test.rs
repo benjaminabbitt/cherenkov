@@ -184,7 +184,7 @@ async fn test_a_serve_stopped_half_way_is_finished_by_a_new_bus_with_no_mutant_r
         runner(&core, &ledger, hold, &gate),
         instances,
         &first_live,
-        |_| true,
+        || false,
     );
     tokio::select! {
         served = first => panic!("the first serve ended on its own: {served:?}"),
@@ -220,7 +220,7 @@ async fn test_a_serve_stopped_half_way_is_finished_by_a_new_bus_with_no_mutant_r
         runner(&core, &ledger, usize::MAX, &gate),
         instances,
         &second_live,
-        |served| ended.status(&run).is_none() && !served.is_empty(),
+        || ended.status(&run).is_some(),
     )
     .await
     .unwrap();
@@ -303,7 +303,7 @@ async fn crash_and_reserve(
         runner(&core, &ledger, usize::MAX, &gate),
         instances,
         &live,
-        |served| ended.status(&run).is_none() && !served.is_empty(),
+        || ended.status(&run).is_some(),
     );
     tokio::select! {
         served = first => panic!("{crash:?}: the serve ended before the store died: {served:?}"),
@@ -319,7 +319,7 @@ async fn crash_and_reserve(
         runner(&core, &ledger, usize::MAX, &gate),
         instances,
         &live,
-        |served| ended.status(&run).is_none() && !served.is_empty(),
+        || ended.status(&run).is_some(),
     )
     .await
     .unwrap();
@@ -344,7 +344,7 @@ async fn test_a_serve_dropped_at_any_write_is_finished_by_a_new_serve_that_loses
             runner(&core, &ledger, usize::MAX, &gate),
             NonZeroUsize::MIN,
             &live,
-            |served| ended.status(&run).is_none() && !served.is_empty(),
+            || ended.status(&run).is_some(),
         )
         .await
         .unwrap();
@@ -430,7 +430,7 @@ async fn test_a_run_on_the_bus_completes_following_the_stores_change_feed() {
         runner(&core, &ledger, usize::MAX, &gate),
         NonZeroUsize::MIN,
         &live,
-        |served| ended.status(&run).is_none() && !served.is_empty(),
+        || ended.status(&run).is_some(),
     )
     .await
     .unwrap();
@@ -439,19 +439,26 @@ async fn test_a_run_on_the_bus_completes_following_the_stores_change_feed() {
 }
 
 /// The runner, both policies and the live runs on the bus `core` hosts,
-/// served until `more` says no.
+/// served until `over` says the run is.
 async fn serve<S: RunStore>(
     core: &EmbeddedEdge<S>,
     runner: Runner<EmbeddedEdge<S>>,
     instances: NonZeroUsize,
     live: &LiveRuns,
-    more: impl FnMut(&angzarr_embedded::angzarr_bus::Served) -> bool + Send,
+    over: impl Fn() -> bool + Send,
 ) -> Result<(), crate::error::RunLayerError> {
     let runners = Some((Box::new(runner) as Box<dyn DynProjectorHandler>, instances));
+    let (handle, stop) = angzarr_embedded::angzarr_bus::stop();
     host::serve(
         core,
         host::subscriptions(live, Readers::printing(silent()), runners),
-        more,
+        stop,
+        move |_| {
+            if over() {
+                handle.fire();
+            }
+        },
     )
     .await
+    .map(|_| ())
 }

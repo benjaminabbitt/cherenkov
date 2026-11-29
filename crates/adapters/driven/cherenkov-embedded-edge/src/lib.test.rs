@@ -13,7 +13,7 @@ use angzarr_embedded::testing::Samples;
 use angzarr_embedded::v1::{Cover, Uuid};
 use angzarr_embedded::{BusPolicy, ProjectorHandler, Registry};
 use cherenkov_run_domain::{ExecutableMutant, PlanRun, PlannedMutant, RUN_DOMAIN, register};
-use cherenkov_run_ports::{Delivery, Edge, Listing, Recovery, Serving};
+use cherenkov_run_ports::{Delivery, Edge, Listing, Recovery, Serving, Settled};
 
 use super::*;
 
@@ -135,17 +135,98 @@ fn nothing() -> Subscription<Box<dyn DynProjectorHandler>, BusPolicy> {
     )
 }
 
+/// A projector that counts the books it is handed.
+struct Counting(Arc<Mutex<usize>>);
+
+impl ProjectorHandler for Counting {
+    fn name(&self) -> &str {
+        "counting"
+    }
+
+    async fn dispatch(&self, _: &ProjectRequest) -> Result<ProjectResponse, CodedError> {
+        *self.0.lock().unwrap() += 1;
+        Ok(ProjectResponse::default())
+    }
+}
+
+fn counting(seen: &Arc<Mutex<usize>>) -> Subscription<Box<dyn DynProjectorHandler>, BusPolicy> {
+    let handler: Box<dyn DynProjectorHandler> = Box::new(Counting(seen.clone()));
+    Subscription::projector(
+        Scope::domain(RUN_DOMAIN),
+        Credit::new(std::num::NonZeroUsize::MIN),
+        handler,
+    )
+    .ephemeral()
+}
+
+/// `future`, failing the test if it is kept waiting.
+async fn soon<F: std::future::Future>(future: F) -> F::Output {
+    tokio::time::timeout(Duration::from_secs(20), future)
+        .await
+        .expect("the serve did not stop")
+}
+
 #[tokio::test]
-async fn serving_nothing_returns_when_told_to_stop() {
+async fn serving_nothing_returns_once_the_stop_has_fired() {
     let edge = edge().await;
-    edge.serve(vec![nothing()], &mut |_| false).await.unwrap();
+    let (handle, stop) = angzarr_embedded::angzarr_bus::stop();
+    handle.fire();
+    let served = soon(edge.serve(vec![nothing()], stop, &mut |_| {}))
+        .await
+        .unwrap();
+    assert!(served.is_empty());
+}
+
+#[tokio::test]
+async fn a_serve_stops_when_its_report_callback_fires_the_stop() {
+    let edge = edge().await;
+    edge.command(run(), &PlanRun::default()).await.unwrap();
+    let seen = Arc::new(Mutex::new(0));
+    let (handle, stop) = angzarr_embedded::angzarr_bus::stop();
+    let mut reports = 0;
+    let mut report = |_: &Settled<'_>| {
+        reports += 1;
+        handle.fire();
+    };
+    let served = soon(edge.serve(vec![counting(&seen)], stop, &mut report))
+        .await
+        .unwrap();
+    assert_eq!(served.handled(), 1);
+    assert_eq!(*seen.lock().unwrap(), 1);
+    assert_eq!(reports, 1);
+}
+
+#[tokio::test]
+async fn a_drain_serves_what_the_store_holds_and_stops() {
+    let edge = edge().await;
+    edge.command(run(), &PlanRun::default()).await.unwrap();
+    let seen = Arc::new(Mutex::new(0));
+    let served = soon(edge.drain(vec![counting(&seen)], &mut |_| {}))
+        .await
+        .unwrap();
+    let held = edge.events(&run(), 0).await.unwrap().len();
+    assert!(held > 0);
+    assert_eq!(served.handled(), held as u64);
+    assert!(*seen.lock().unwrap() > 0);
+}
+
+#[tokio::test]
+async fn a_drain_of_an_empty_store_returns_at_once() {
+    let edge = edge().await;
+    let served = soon(edge.drain(vec![nothing()], &mut |_| {}))
+        .await
+        .unwrap();
+    assert!(served.is_empty());
 }
 
 #[tokio::test]
 async fn two_subscriptions_of_one_name_are_misconfigured() {
     let edge = edge().await;
+    let (_handle, stop) = angzarr_embedded::angzarr_bus::stop();
     let both = vec![nothing(), nothing()];
-    assert!(edge.serve(both, &mut |_| false).await.is_err());
+    assert!(edge.serve(both, stop, &mut |_| {}).await.is_err());
+    let both = vec![nothing(), nothing()];
+    assert!(edge.drain(both, &mut |_| {}).await.is_err());
 }
 
 #[tokio::test]

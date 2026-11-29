@@ -12,12 +12,12 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use angzarr_embedded::angzarr_bus::Outcome;
+use angzarr_embedded::angzarr_bus::{Outcome, Stop, StopHandle, stop as angzarr_stop};
 use angzarr_embedded::v1::Uuid;
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::MutantExecutor;
-use cherenkov_run_ports::{Edge, Listing, Serving, Subscriptions};
+use cherenkov_run_ports::{Edge, Listing, Serving, Settled, Subscriptions};
 use coded_diagnostic::Report;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -209,10 +209,8 @@ async fn print<C: Serving>(
     live: &LiveRuns,
     readers: Readers,
 ) -> Result<(), RunLayerError> {
-    host::serve(core, host::subscriptions(live, readers, None), |served| {
-        !served.is_empty()
-    })
-    .await
+    host::drain(core, host::subscriptions(live, readers, None)).await?;
+    Ok(())
 }
 
 /// Prepare the run's test programs, recording each on the run, which
@@ -259,7 +257,8 @@ async fn work<C: Serving + 'static>(
     let pool = Pool::new(sets.into_iter().map(Worker::new).collect());
     let runner = Runner::new(core.clone(), pool.clone()).knowing(live.clone());
     let subscriptions = host::subscriptions(live, readers, Some((Box::new(runner), instances)));
-    let progress = Progress::default();
+    let (handle, stop) = angzarr_stop();
+    let progress = Progress::new(handle, live.clone(), run.clone());
     let prepare = async {
         let prepared = prepare_programs(core.as_ref(), run, plans, first, &judges, jobs).await;
         progress.prepared(&prepared);
@@ -267,23 +266,38 @@ async fn work<C: Serving + 'static>(
     };
     let (prepared, served) = tokio::join!(
         prepare,
-        serve(core.as_ref(), run, subscriptions, live, &progress)
+        serve(core.as_ref(), run, subscriptions, live, &progress, stop)
     );
     prepared?;
     served
 }
 
-/// How far the preparation of the run's test programs is, for the serve
-/// that waits on it. Whether the bus has seen what the preparation
-/// recorded is the live runs model's to say, not this flag's: the bus may
-/// be idle just before a commit and asked just after it.
-#[derive(Default)]
+/// How far the preparation of the run's test programs is, and what ends the
+/// serve that waits on it: it fires the serve's stop. Whether the bus has
+/// seen what the preparation recorded is the live runs model's to say, not
+/// this flag's: a delivery may settle just before a commit and the next
+/// just after it.
 struct Progress {
     done: AtomicBool,
     aborted: AtomicBool,
+    stop: StopHandle,
+    live: LiveRuns,
+    run: Uuid,
 }
 
 impl Progress {
+    /// A preparation not yet done, whose end of the serve `run` is `stop`'s
+    /// to fire.
+    fn new(stop: StopHandle, live: LiveRuns, run: Uuid) -> Progress {
+        Progress {
+            done: AtomicBool::new(false),
+            aborted: AtomicBool::new(false),
+            stop,
+            live,
+            run,
+        }
+    }
+
     /// The preparation ended with `result`. A failure the run's stream says
     /// (a program that did not prepare finishes the run) is observed like
     /// the rest; any other has recorded nothing, and nothing will come.
@@ -291,19 +305,27 @@ impl Progress {
         let recorded = matches!(result, Ok(_) | Err(RunLayerError::Workers { .. }));
         self.aborted.store(!recorded, Ordering::SeqCst);
         self.done.store(true, Ordering::SeqCst);
+        self.check(false);
     }
 
-    /// Whether the bus is to go on, idle as it is. It is, until the run
-    /// ends (the live runs model has seen `RunFinished` and every reader has): a delivery the bus
-    /// holds for its retry is served again after its delay, and a step to
-    /// come is committed by a handler that has finished. It is not once the
-    /// bus has given up on a delivery (`given_up`: a dead letter, which the
-    /// run owes for good) or the preparation recorded nothing and will not.
-    fn more(&self, live: &LiveRuns, run: &Uuid, given_up: bool) -> bool {
-        if self.aborted.load(Ordering::SeqCst) || given_up {
-            return false;
+    /// A delivery settled: stop the serve if the run is over.
+    fn settled(&self, report: &Settled<'_>) {
+        let gave_up = matches!(report, Settled::Failed(failed) if failed.outcome != Outcome::Held);
+        self.check(gave_up);
+    }
+
+    /// Fire the stop once the run ends (the live runs model has seen
+    /// `RunFinished`, every reader has, and the preparation is done): until
+    /// then a delivery the bus holds for its retry is served again after
+    /// its delay, and a step to come is committed by a handler that has
+    /// finished. It fires too once the bus has given up on a delivery
+    /// (`gave_up`: a dead letter, which the run owes for good) or the
+    /// preparation recorded nothing and will not.
+    fn check(&self, gave_up: bool) {
+        let over = self.done.load(Ordering::SeqCst) && self.live.ended(&self.run);
+        if gave_up || self.aborted.load(Ordering::SeqCst) || over {
+            self.stop.fire();
         }
-        !self.done.load(Ordering::SeqCst) || !live.ended(run)
     }
 }
 
@@ -403,8 +425,8 @@ async fn refused<E: Edge>(core: &E, run: &Uuid) -> Result<(), RunLayerError> {
     })
 }
 
-/// Serve the bus until `run` ends. The bus asks whether to go on each time
-/// it is idle ([`Progress::more`]); a run that did not end by then is owed
+/// Serve the bus until `run` ends: the serve's stop is fired from its
+/// report ([`Progress::settled`]). A run that did not end by then is owed
 /// for good, and is reported as what the bus gave up on, else as stalled.
 async fn serve<C: Serving>(
     core: &C,
@@ -412,16 +434,14 @@ async fn serve<C: Serving>(
     subscriptions: Subscriptions,
     live: &LiveRuns,
     progress: &Progress,
+    stop: Stop,
 ) -> Result<(), RunLayerError> {
     let mut failures = Vec::new();
-    let ended = live.clone();
-    let asking = run.clone();
-    host::serve(core, subscriptions, |served| {
-        failures.extend(served.failures().iter().cloned());
-        let given_up = failures
-            .iter()
-            .any(|failed| failed.outcome != Outcome::Held);
-        progress.more(&ended, &asking, given_up)
+    host::serve(core, subscriptions, stop, |settled| {
+        if let Settled::Failed(failed) = settled {
+            failures.push((*failed).clone());
+        }
+        progress.settled(settled);
     })
     .await?;
     if live.status(run).is_some() {
