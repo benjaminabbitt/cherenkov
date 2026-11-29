@@ -159,6 +159,10 @@ pub enum Notice {
     JobserverUnusable { cause: String },
     /// What an `--in-diff` run did not list.
     InDiff { skipped: u64 },
+    /// What a plan of an `--in-diff` diff leaves out: the mutants of the
+    /// functions the changed tests might reach, which only a run's recording
+    /// of them can narrow.
+    InDiffCandidates { candidates: u64 },
     /// The tests (`--skip-test`) left out of judging, so a reader knows it
     /// was narrowed.
     SkippedTests { tests: String },
@@ -207,6 +211,7 @@ impl Diagnostic for Notice {
             Notice::Jobserver => code!("notice-jobserver"),
             Notice::JobserverUnusable { .. } => code!("notice-jobserver-unusable"),
             Notice::InDiff { .. } => code!("notice-in-diff"),
+            Notice::InDiffCandidates { .. } => code!("notice-in-diff-candidates"),
             Notice::SkippedTests { .. } => code!("notice-skipped-tests"),
             Notice::CheckoutWritten { .. } => code!("notice-checkout-written"),
         }
@@ -284,6 +289,7 @@ impl Diagnostic for Notice {
             Notice::Jobserver => vec![],
             Notice::JobserverUnusable { cause } => vec![("cause", cause.as_str().into())],
             Notice::InDiff { skipped } => vec![("skipped", (*skipped).into())],
+            Notice::InDiffCandidates { candidates } => vec![("candidates", (*candidates).into())],
             Notice::SkippedTests { tests } => vec![("tests", tests.as_str().into())],
             Notice::CheckoutWritten { files } => vec![("files", files.as_str().into())],
         }
@@ -421,6 +427,7 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(Notice::Jobserver),
         Box::new(Notice::JobserverUnusable { cause: "c".into() }),
         Box::new(Notice::InDiff { skipped: 3 }),
+        Box::new(Notice::InDiffCandidates { candidates: 7 }),
         Box::new(Notice::SkippedTests {
             tests: "a, b".into(),
         }),

@@ -107,26 +107,30 @@ pub fn in_diff(
         .collect())
 }
 
-/// What `plan --in-diff` lists: the plans, and the ids of those on the
-/// diff's own lines (`own`; the rest are the changed tests' expansion).
+/// What `plan --in-diff` lists: the mutants on the diff's own lines, and how
+/// many candidates of the changed tests' expansion it leaves out.
 pub struct DiffPlans {
     pub plans: Vec<MutantPlan>,
     pub own: BTreeSet<String>,
+    /// The mutants of every function in the packages whose tests the diff
+    /// changes: which of those functions a changed test reaches is for a
+    /// run's recording to say, which a plan cannot take.
+    pub candidates: u64,
 }
 
 impl DiffPlans {
-    /// `narrowed`, the diff's own mutants, and `plans` (which holds them).
-    fn of(narrowed: &[MutantPlan], plans: Vec<MutantPlan>) -> DiffPlans {
+    fn of(narrowed: Vec<MutantPlan>, candidates: u64) -> DiffPlans {
         DiffPlans {
-            plans,
             own: narrowed.iter().map(|p| p.id.0.clone()).collect(),
+            plans: narrowed,
+            candidates,
         }
     }
 }
 
-/// What `plan --in-diff` lists: [`in_diff`]'s plans, and, as a run does,
-/// every function of the packages whose tests the diff changes (their
-/// mutants are judged by the changed tests). Only a diff that changes a
+/// What `plan --in-diff` lists: [`in_diff`]'s plans, and the count of the
+/// candidates a run would record the changed tests against (every function
+/// of the packages whose tests the diff changes). Only a diff that changes a
 /// Rust test needs the workspace's packages, so only then is cargo asked.
 pub fn planned_in_diff(
     plans: Vec<MutantPlan>,
@@ -138,17 +142,17 @@ pub fn planned_in_diff(
     let changed = tests_changed_by(&text, root);
     let narrowed = in_diff(plans.clone(), file, root)?;
     if changed.is_empty() {
-        return Ok(DiffPlans::of(&narrowed, narrowed.clone()));
+        return Ok(DiffPlans::of(narrowed, 0));
     }
     let cargo = find_tool(None, "cargo")?;
     let Ok(packages) = workspace_packages(&cargo, root) else {
-        return Ok(DiffPlans::of(&narrowed, narrowed.clone()));
+        return Ok(DiffPlans::of(narrowed, 0));
     };
     let canonical = root.canonicalize().map_err(|e| unreadable(root, &e))?;
     let scope = Scope::of(tests, &narrowed, &packages, &canonical)
         .with_changed_tests(&changed, &plans, &packages, &canonical);
-    let listed = scope.plans_to_run(narrowed.clone(), &plans);
-    Ok(DiffPlans::of(&narrowed, listed))
+    let candidates = scope.plans_to_run(Vec::new(), &plans).len() as u64;
+    Ok(DiffPlans::of(narrowed, candidates))
 }
 
 /// `root`'s path from its git repository's root (empty at the root, or

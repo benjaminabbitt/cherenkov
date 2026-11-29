@@ -621,7 +621,8 @@ fn test_plan_in_diff_keeps_only_the_mutants_touching_an_added_line() {
 }
 
 #[test]
-fn test_plan_in_diff_of_a_test_added_in_a_path_test_file_plans_every_function_of_its_package() {
+fn test_plan_in_diff_of_a_test_added_in_a_path_test_file_counts_every_function_of_its_package_as_candidates()
+ {
     let dir = TestDir::new("cherenkov-indiff-tests");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
@@ -645,7 +646,7 @@ fn test_plan_in_diff_of_a_test_added_in_a_path_test_file_plans_every_function_of
         "--- a/src/lib.test.rs\n+++ b/src/lib.test.rs\n@@ -1,0 +2,2 @@\n+#[test]\n+fn test_f() { assert_eq!(f(1), 2); }\n",
     )
     .unwrap();
-    let kept = listing(&plan(
+    let out = plan(
         &dir,
         &[
             "--operators",
@@ -653,11 +654,13 @@ fn test_plan_in_diff_of_a_test_added_in_a_path_test_file_plans_every_function_of
             "--in-diff",
             diff.to_str().unwrap(),
         ],
-    ));
+    );
     // The diff adds no application line, but it changes a test: every
-    // function of the test's package is planned, as `run` does.
-    assert!(kept.iter().any(|(_, d)| d.contains(" f ")), "{kept:?}");
-    assert!(kept.iter().any(|(_, d)| d.contains(" g ")), "{kept:?}");
+    // function of the test's package is a candidate, counted and not listed
+    // (a run's recording of the test says which it reaches).
+    assert!(listing(&out).is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("10 changed-test candidates"), "{stderr}");
 }
 
 /// The `mutant.planned` documents of `dir`'s plan as JSON with `extra`: each
@@ -701,7 +704,7 @@ fn test_plan_in_diff_json_marks_a_mutant_of_an_added_line_diff_line() {
 }
 
 #[test]
-fn test_plan_in_diff_json_marks_the_mutants_a_changed_test_adds_changed_test() {
+fn test_plan_in_diff_lists_no_mutant_of_a_changed_test_s_expansion_and_counts_the_candidates() {
     let dir = TestDir::new("cherenkov-indiff-origin-tests");
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
@@ -725,12 +728,12 @@ fn test_plan_in_diff_json_marks_the_mutants_a_changed_test_adds_changed_test() {
         "--- a/src/lib.test.rs\n+++ b/src/lib.test.rs\n@@ -1,0 +2,2 @@\n+#[test]\n+fn test_f() { assert_eq!(f(1), 2); }\n",
     )
     .unwrap();
+    // The diff's own lines have no mutant; which functions the changed test
+    // reaches is for a run's recording to say, so the plan lists none of the
+    // expansion, and says how many candidates it leaves out.
     let kept = planned_origins(&dir, &["--in-diff", diff.to_str().unwrap()]);
-    assert!(kept.iter().any(|(f, _)| f == "f"), "{kept:?}");
-    assert!(kept.iter().any(|(f, _)| f == "g"), "{kept:?}");
-    assert!(kept.iter().all(|(_, o)| o == "changed-test"), "{kept:?}");
-    // And the text listing says so, for a reader.
-    let text = plan(
+    assert!(kept.is_empty(), "{kept:?}");
+    let out = plan(
         &dir,
         &[
             "--operators",
@@ -739,11 +742,11 @@ fn test_plan_in_diff_json_marks_the_mutants_a_changed_test_adds_changed_test() {
             diff.to_str().unwrap(),
         ],
     );
+    assert!(listing(&out).is_empty());
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        listing(&text)
-            .iter()
-            .all(|(_, d)| d.ends_with(" (changed-test)")),
-        "{text:?}"
+        stderr.contains("changed-test candidates") && stderr.contains(" 10 "),
+        "f and g have five mutants each: {stderr}"
     );
 }
 

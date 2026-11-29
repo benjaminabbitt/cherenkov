@@ -68,13 +68,15 @@ fields as `mutant.decided` has them, without a verdict, and its `origin`
 says why the mutant is in the run, one of:
 - `diff-line`: its span touches a line the `--in-diff` diff adds;
 - `changed-test`: the changed-test expansion of an `--in-diff` run planned
-  it, and the changed tests alone judge it (`docs/test-scope.md`);
+  it (a function a changed test calls, as a recording of those tests saw),
+  and the changed tests alone judge it (`docs/test-scope.md`);
 - `selection`: the run has no `--in-diff`; its `-f`/`-e`/`-F` selection (or
   the whole project) put it there.
 
 A mutant that is both on a diff line and reachable by a changed test is
-`diff-line`: the package's tests judge it. A plan lists the same origins as
-the run would give. The run layer does not record it (a mutant's stream is
+`diff-line`: the package's tests judge it. A plan lists only `diff-line`
+mutants of an `--in-diff` diff: it cannot record the changed tests, so the
+`changed-test` mutants exist only in a run. The run layer does not record it (a mutant's stream is
 shared by every run that plans it): the program that prints the run says it,
 so a run carried on by another process says the origins of that process's
 command line (as it does `skipped_tests`). Text says `(diff-line)` or
@@ -182,9 +184,11 @@ writes just those documents to a file, one a line, as they are decided.
 cargo-mutants does, and keeps the mutants whose span touches a line the
 diff adds. Paths in the diff are from the repository's root. On a Rust
 workspace only the test programs of the packages that judge those mutants
-are built and recorded (`docs/test-scope.md`). In such a run no
+are built and recorded (`docs/test-scope.md`). A function the changed tests
+do not call is not planned at all. In such a run no
 `mutant.decided` line, and no verdict-file line, is written for a `not-called`
-mutant that only the changed-test expansion added; one on the diff's own
+mutant that only the changed-test expansion added (one the run's recording
+found called and the run did not: rare); one on the diff's own
 lines is written (changed code no test reaches). `run.finished`'s
 `counts["not-called"]` counts both.
 

@@ -144,9 +144,10 @@ struct PlanArgs {
     names: bool,
     /// Judge only the lines a unified diff adds (as cargo-mutants'
     /// `--in-diff`): a mutant stays when its span touches one. A diff that
-    /// changes tests also plans every function of their packages, judged by
-    /// the changed tests alone (a run lists those not-called mutants only
-    /// as a count).
+    /// changes tests also plans the functions of their packages (and the
+    /// workspace packages they depend on) that those tests call, judged by
+    /// the changed tests alone; `plan` lists none of them and counts the
+    /// candidates, as it cannot record the tests.
     #[arg(long = "in-diff", value_name = "FILE")]
     in_diff: Option<PathBuf>,
 }
@@ -226,9 +227,10 @@ struct RunArgs {
     ephemeral: bool,
     /// Judge only the lines a unified diff adds (as cargo-mutants'
     /// `--in-diff`): a mutant stays when its span touches one. A diff that
-    /// changes tests also plans every function of their packages, judged by
-    /// the changed tests alone (a run lists those not-called mutants only
-    /// as a count).
+    /// changes tests also plans the functions of their packages (and the
+    /// workspace packages they depend on) that those tests call, judged by
+    /// the changed tests alone; `plan` lists none of them and counts the
+    /// candidates, as it cannot record the tests.
     #[arg(long = "in-diff", value_name = "FILE")]
     in_diff: Option<PathBuf>,
     /// Do not ask rustc which function-body replacements do not compile
@@ -676,6 +678,11 @@ fn plan(
         Some(file) => {
             let found =
                 run::planned_in_diff(project.plans.clone(), file, dir, &selection.test_packages)?;
+            if found.candidates > 0 {
+                say.say(&Notice::InDiffCandidates {
+                    candidates: found.candidates,
+                });
+            }
             (found.plans, Some(found.own))
         }
         None => (project.plans.clone(), None),
