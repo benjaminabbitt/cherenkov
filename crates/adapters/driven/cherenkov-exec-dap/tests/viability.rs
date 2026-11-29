@@ -734,3 +734,40 @@ fn test_without_a_shared_target_directory_the_scratch_copy_is_in_the_workspace_s
     let got = scratch_dir_in(None, Path::new("/work/a"));
     assert!(got.starts_with("/work/a/target"), "{got:?}");
 }
+
+#[test]
+fn test_a_check_leaves_no_copy_of_the_project_behind_whether_it_succeeds_or_fails() {
+    use cherenkov_exec_dap::viability::{check, scratch_dir_in};
+    let ok = workspace("leaves-ok");
+    let cs = [candidate_at(LIB, "{ 1 }", "{ 2 }")];
+    let tree_of = |dir: &Path| {
+        scratch_dir_in(std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from), dir).join("tree")
+    };
+    check(
+        Path::new("cargo"),
+        &ok,
+        &ok.join("member"),
+        &[],
+        &cs,
+        &mut |_| {},
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(!tree_of(&ok).exists(), "a copy of the project was kept");
+
+    let broken = workspace("leaves-broken");
+    let text = format!("{LIB}pub fn e() -> u8 {{ nope }}\n");
+    std::fs::write(broken.join("member/src/lib.rs"), &text).unwrap();
+    let cs = [candidate_at(&text, "{ 4 }", "{ 5 }")];
+    check(
+        Path::new("cargo"),
+        &broken,
+        &broken.join("member"),
+        &[],
+        &cs,
+        &mut |_| {},
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(!tree_of(&broken).exists(), "a copy was kept after an error");
+}

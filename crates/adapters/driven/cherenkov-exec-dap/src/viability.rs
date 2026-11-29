@@ -276,7 +276,9 @@ pub struct Checked {
 }
 
 /// Where the scratch copy of a workspace and its build live: in its target
-/// directory, so that a second run starts from the first's dependencies.
+/// directory. Only the build (`target`) is kept between runs, so that a
+/// second run starts from the first's dependencies; the copy of the
+/// project's files (`tree`) is removed when a check ends (see [`TreeGuard`]).
 fn scratch_dir(workspace: &Path) -> PathBuf {
     scratch_dir_in(
         std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
@@ -295,6 +297,18 @@ pub fn scratch_dir_in(shared_target: Option<PathBuf>, workspace: &Path) -> PathB
             .join("cherenkov-viability")
             .join(workspace.to_string_lossy().replace(['/', '\\', ':'], "%")),
         None => workspace.join("target").join("cherenkov-viability"),
+    }
+}
+
+/// Removes the scratch copy of the project's files when a check ends, by
+/// return, error or panic: a copy left in the project's target directory
+/// holds its source files (Go, for one) where the project's own tools walk.
+struct TreeGuard(PathBuf);
+
+impl Drop for TreeGuard {
+    fn drop(&mut self) {
+        // Nothing to report to: the next check syncs over whatever remains.
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -577,6 +591,7 @@ pub fn check(
     let scratch = scratch_dir(workspace);
     let skip = [workspace.join("target"), scratch.clone()];
     let tree = scratch.join("tree");
+    let _tree_guard = TreeGuard(tree.clone());
     sync_tree(workspace, &tree, &skip).map_err(io_error)?;
     let mut rustc = Rustc {
         cargo,
