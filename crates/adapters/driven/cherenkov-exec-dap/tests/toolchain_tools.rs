@@ -11,7 +11,9 @@ mod fake_tool;
 
 use std::path::{Path, PathBuf};
 
-use cherenkov_exec_dap::toolchain::{TestProgram, cargo_test_env, rustup_toolchain};
+use cherenkov_exec_dap::toolchain::{
+    TestProgram, cargo_test_env, rustup_toolchain, rustup_toolchain_by,
+};
 
 /// A toolchain directory whose `rustc` is `script`.
 fn fake_toolchain(tag: &str, script: &str) -> PathBuf {
@@ -90,4 +92,34 @@ fn test_rustup_toolchain_is_the_first_word_rustup_says_is_active_in_the_director
             .map(String::from)
     });
     assert_eq!(rustup_toolchain(&dir), expected);
+}
+
+/// A `rustup` that is `script`, in a directory of its own.
+fn fake_rustup(tag: &str, script: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cherenkov-rustup-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("rustup");
+    fake_tool::install(&path, script);
+    path
+}
+
+#[test]
+fn test_the_toolchain_is_what_a_succeeding_rustup_says_first() {
+    let rustup = fake_rustup("says", "#!/bin/sh\necho 'nightly-x (default)'\n");
+    assert_eq!(
+        rustup_toolchain_by(&rustup, &std::env::temp_dir()).as_deref(),
+        Some("nightly-x")
+    );
+}
+
+#[test]
+fn test_the_toolchain_is_none_when_rustup_fails_after_printing_a_name() {
+    let rustup = fake_rustup("fails", "#!/bin/sh\necho 'stable-x (default)'\nexit 1\n");
+    assert_eq!(rustup_toolchain_by(&rustup, &std::env::temp_dir()), None);
+}
+
+#[test]
+fn test_the_toolchain_is_none_when_rustup_says_nothing() {
+    let rustup = fake_rustup("silent", "#!/bin/sh\nexit 0\n");
+    assert_eq!(rustup_toolchain_by(&rustup, &std::env::temp_dir()), None);
 }
