@@ -1342,17 +1342,47 @@ pub fn at_site(candidates: &[&Vec<Insn>], site: &Span) -> usize {
 /// the same source position as the others, and a mutant changes them all,
 /// however much code each has inside `site` (a comparison is inline for
 /// one type and a call for another). A closure on the line, one inside
-/// another included, starts elsewhere. Only the first when none has any
-/// code there.
+/// another included, starts elsewhere. When none has any code there, the
+/// largest group of candidates that are copies of one another (the earliest
+/// group on a tie).
 pub fn at_site_all(candidates: &[&Vec<Insn>], site: &Span) -> Vec<usize> {
     let scores: Vec<usize> = candidates.iter().map(|c| code_inside(c, site)).collect();
     let Some(best) = site_owner(candidates, &scores, site) else {
-        return vec![0];
+        return copies_of_most(candidates);
     };
     let start = first_code(candidates[best]);
     (0..scores.len())
         .filter(|&k| scores[k] > 0 && first_code(candidates[k]) == start)
         .collect()
+}
+
+/// A function's start, and its rows' positions when it has no start.
+type CopyKey = (Option<(u32, u32)>, Vec<(u32, u32)>);
+
+/// What identifies a function across its copies: where its own code starts
+/// or, when it has no row with a column, the positions of its rows.
+fn copy_key(insns: &[Insn]) -> CopyKey {
+    match first_code(insns) {
+        Some(start) => (Some(start), Vec::new()),
+        None => {
+            let mut rows: Vec<(u32, u32)> = insns.iter().map(|i| (i.line, i.column)).collect();
+            rows.sort_unstable();
+            rows.dedup();
+            (None, rows)
+        }
+    }
+}
+
+/// With no code in the site to tell them apart, the candidates are grouped
+/// by `copy_key`; the biggest group is the function's copies.
+fn copies_of_most(candidates: &[&Vec<Insn>]) -> Vec<usize> {
+    let keys: Vec<_> = candidates.iter().map(|c| copy_key(c)).collect();
+    let group =
+        |k: usize| -> Vec<usize> { (0..keys.len()).filter(|&j| keys[j] == keys[k]).collect() };
+    (0..keys.len()).map(group).fold(
+        vec![0],
+        |best, g| if g.len() > best.len() { g } else { best },
+    )
 }
 
 /// How many instructions with a column are positioned inside `site`.

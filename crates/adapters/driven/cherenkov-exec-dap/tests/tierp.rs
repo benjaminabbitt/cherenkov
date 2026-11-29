@@ -1653,6 +1653,22 @@ fn test_the_closure_is_chosen_over_its_function_when_the_site_starts_inside_its_
     );
 }
 
+#[test]
+fn test_copies_of_a_trait_default_with_no_code_at_the_site_are_all_kept() {
+    use cherenkov_exec_dap::tierp::at_site_all;
+    // angzarr `Driven::errno`: `{ None }` has no row of its own, so the only
+    // row at the line has column 0 in each copy and nothing scores. Both
+    // copies stay, whatever order they are listed in; a closure on the line
+    // with other rows is no copy.
+    let copy = |pc| rows_on(227, &[(pc, 0)]);
+    let (a, b) = (copy(0x10), copy(0x20));
+    let closure = rows_on(227, &[(0x30, 0), (0x31, 40)]);
+    let site = span_on(227, 30, 34);
+    assert_eq!(at_site_all(&[&a, &b], &site), [0, 1]);
+    assert_eq!(at_site_all(&[&b, &a], &site), [0, 1]);
+    assert_eq!(at_site_all(&[&closure, &a, &b], &site), [1, 2]);
+}
+
 // --- Deleting a statement that branches: `note(s.parse()?);` decides at run
 // time whether it returns early, so no straight path through it skips it.
 // A jump to a panic block (an overflow check) is no such branch.

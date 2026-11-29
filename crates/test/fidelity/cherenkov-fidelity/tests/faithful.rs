@@ -543,6 +543,27 @@ fn test_nested_closures_and_guards_of_empty_arms_are_faithful_to_their_source() 
     }
 }
 
+/// A trait's default method with two copies, only one of them called by a
+/// test: a mutant of the shared `None` must be judged on both copies.
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_the_copies_of_a_trait_default_are_all_mutated_and_faithful_to_their_source() {
+    let checked = check_rust_tiers(&fixture("trait-default"), "cargo-mutants");
+    let found: Vec<_> = checked
+        .iter()
+        .filter(|(p, _, _)| p.function.as_deref() == Some("errno"))
+        .collect();
+    assert!(!found.is_empty(), "no mutant of the default errno");
+    for (plan, c, _) in found {
+        eprintln!("{} -> {c:?}", plan.describe());
+        assert!(
+            matches!(c, Checked::Judged(Judgement::Faithful)),
+            "{}: {c:?}",
+            plan.describe()
+        );
+    }
+}
+
 /// Deleted match arms whose body or catch-all has no code at its first
 /// character, or no code at all: each must run on tier P, and give the
 /// verdict of the source build.

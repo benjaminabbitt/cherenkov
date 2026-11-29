@@ -1,0 +1,10 @@
+[package]
+name = "trait_default"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "src/lib.rs"
+
+# A standalone package, not a member of the Cherenkov workspace around it.
+[workspace]

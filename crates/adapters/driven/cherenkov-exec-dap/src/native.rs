@@ -1146,6 +1146,10 @@ impl<L: Launcher> TierPExecutor<L> {
         if is_async_fn(plan) && candidates.iter().any(|c| self.future_poll(c)) {
             candidates.retain(|c| self.future_poll(c));
         }
+        // GDB lists the copies of a generic in no stable order, between
+        // sessions or between queries: by entry, recording and every mutant's
+        // run choose among the same list.
+        candidates.sort_by_key(entry_of);
         let insns: Vec<&Vec<Insn>> = candidates.iter().map(|c| &c.insns).collect();
         let keep = crate::tierp::at_site_all(&insns, &span);
         let mut k = 0;
