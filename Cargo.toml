@@ -16,6 +16,7 @@ cherenkov-mutation = { path = "crates/core/domain/cherenkov-mutation" }
 cherenkov-dap-types = { path = "crates/adapters/driven/cherenkov-dap-types" }
 cherenkov-exec-dap = { path = "crates/adapters/driven/cherenkov-exec-dap" }
 cherenkov-syntax = { path = "crates/adapters/driven/cherenkov-syntax" }
+cherenkov-jobserver = { path = "crates/adapters/driven/cherenkov-jobserver" }
 cherenkov-fs = { path = "crates/adapters/driven/cherenkov-fs" }
 cherenkov-run-wire = { path = "crates/core/wire/cherenkov-run-wire" }
 cherenkov-run-domain = { path = "crates/core/domain/cherenkov-run-domain" }
@@ -68,6 +69,10 @@ globset = "0.4.21"
 regex = "1.13.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+# GNU make's jobserver, as cargo shares it (`cherenkov-jobserver`): the protocol is
+# the crate's. Its `Client::from_env` is `unsafe`; the one `allow(unsafe_code)`
+# of the workspace is the function that calls it.
+jobserver = "0.1.35"
 sha2 = "0.11.1"
 streaming-iterator = "0.1.9"
 toml = "1.2.1"
@@ -81,7 +86,9 @@ object = { version = "0.41.0", default-features = false, features = ["read", "st
 walkdir = "2.5.0"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny`, not `forbid`: the one function that joins the inherited jobserver
+# (`cherenkov-jobserver`) allows it, and a test counts that allow.
+unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }

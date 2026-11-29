@@ -794,6 +794,27 @@ fn test_a_run_names_the_file_a_test_wrote_in_the_checkout_and_leaves_it() {
     assert!(dir.join("written-by-test.txt").is_file(), "the file stays");
 }
 
+/// `cherenkov run` on the Rust fixture as a child of `client`'s jobserver,
+/// with `--jobs 4`.
+fn run_under(client: &jobserver::Client) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_cherenkov"));
+    command.arg("run").arg(fixtures().join("rust")).args([
+        "--operators",
+        "breadth",
+        "--jobs",
+        "4",
+        "--ephemeral",
+    ]);
+    client.configure(&mut command);
+    let out = command.output().unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out
+}
+
 /// A workspace of a crate with a procedural-macro dependency (a member, so
 /// that nothing is fetched and the viability check's copy holds it) whose `never_called` returns a type with no
 /// `Default`, and a test that never calls it.
@@ -826,6 +847,23 @@ fn uncalled_unviable_crate(tag: &str) -> test_dir::TestDir {
          #[cfg(test)]\nmod tests {\n    #[test]\n    fn test_add() {\n        assert_eq!(super::add(1, 2), 3);\n    }\n}\n",
     );
     dir
+}
+
+#[test]
+#[ignore = "slow: needs gdb and cargo"]
+fn test_run_under_a_jobserver_has_its_verdicts_and_gives_every_token_back() {
+    for spare in [0, 2] {
+        let client = jobserver::Client::new(spare).unwrap();
+        let out = run_under(&client);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("share a make jobserver"), "{spare}: {said}");
+        assert_eq!(
+            decided_lines(&out.stdout),
+            sorted_lines(fixtures().join("rust/expected-verdicts.txt")),
+            "{spare} spare tokens"
+        );
+        assert_eq!(client.available().unwrap(), spare, "tokens given back");
+    }
 }
 
 #[test]

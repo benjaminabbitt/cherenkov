@@ -445,18 +445,9 @@ impl GdbSession {
                 if let Some(cwd) = &config.cwd {
                     launch["cwd"] = json!(cwd);
                 }
-                if !config.env.is_empty() {
-                    // GDB's DAP `launch` replaces the program's whole
-                    // environment with this one (`clear_env`): pass ours,
-                    // with the configured variables over it, or the program
-                    // runs without PATH or HOME.
-                    let mut env: serde_json::Map<String, Value> =
-                        std::env::vars().map(|(k, v)| (k, json!(v))).collect();
-                    for (k, v) in &config.env {
-                        env.insert(k.clone(), json!(v));
-                    }
-                    launch["env"] = Value::Object(env);
-                }
+                // GDB's DAP `launch` replaces the program's whole environment
+                // with this one (`clear_env`): it is always passed.
+                launch["env"] = Value::Object(program_env(std::env::vars(), &config.env));
                 launch
             })
             .map_err(err("launch"))?;
@@ -1248,6 +1239,26 @@ impl Drop for GdbSession {
     }
 }
 
+/// libtest's thread count: Cherenkov runs one test thread per worker, so a
+/// run's concurrency is its workers. The variable (not `--test-threads`)
+/// because a `harness = false` program does not take that flag.
+pub const TEST_THREADS: &str = "RUST_TEST_THREADS";
+
+/// The environment the program is launched with: the debugger's own
+/// (`ambient`), the configured variables over it, and one libtest thread
+/// unless either of them already says how many (an explicit choice is kept).
+fn program_env(
+    ambient: impl Iterator<Item = (String, String)>,
+    configured: &[(String, String)],
+) -> serde_json::Map<String, Value> {
+    let mut env: serde_json::Map<String, Value> = ambient.map(|(k, v)| (k, json!(v))).collect();
+    for (k, v) in configured {
+        env.insert(k.clone(), json!(v));
+    }
+    env.entry(TEST_THREADS).or_insert_with(|| json!("1"));
+    env
+}
+
 impl Launcher for GdbConfig {
     type Session = GdbSession;
 
@@ -1527,7 +1538,35 @@ fn evaluator_answer(out: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::{alive, evaluation_hung};
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn test_program_env_keeps_the_hosts_thread_count_over_the_default() {
+        let env = program_env(pairs(&[("RUST_TEST_THREADS", "6")]).into_iter(), &[]);
+        assert_eq!(env["RUST_TEST_THREADS"], "6");
+    }
+
+    #[test]
+    fn test_program_env_configured_thread_count_beats_the_hosts() {
+        let env = program_env(
+            pairs(&[("RUST_TEST_THREADS", "6")]).into_iter(),
+            &pairs(&[("RUST_TEST_THREADS", "2")]),
+        );
+        assert_eq!(env["RUST_TEST_THREADS"], "2");
+    }
+
+    #[test]
+    fn test_program_env_without_a_choice_is_one_thread_and_keeps_the_path() {
+        let env = program_env(pairs(&[("PATH", "/bin")]).into_iter(), &[]);
+        assert_eq!(env["RUST_TEST_THREADS"], "1");
+        assert_eq!(env["PATH"], "/bin");
+    }
+
+    use super::{alive, evaluation_hung, program_env};
     use crate::reason::Reason;
 
     #[test]

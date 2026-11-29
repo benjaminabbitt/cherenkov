@@ -151,6 +151,12 @@ pub enum Notice {
         available_mib: u64,
         per_worker_mib: u64,
     },
+    /// The run is under a GNU make jobserver: its workers each run on one
+    /// of its tokens, so several runs and a hook share one CPU budget.
+    Jobserver,
+    /// The environment names a jobserver that could not be joined (`cause`):
+    /// the workers are bounded by `--jobs` and the machine alone.
+    JobserverUnusable { cause: String },
     /// What an `--in-diff` run did not list.
     InDiff { skipped: u64 },
     /// The tests (`--skip-test`) left out of judging, so a reader knows it
@@ -198,6 +204,8 @@ impl Diagnostic for Notice {
             Notice::CarriedOn { .. } => code!("notice-carried-on"),
             Notice::Workers { .. } => code!("notice-workers"),
             Notice::WorkersSized { .. } => code!("notice-workers-sized"),
+            Notice::Jobserver => code!("notice-jobserver"),
+            Notice::JobserverUnusable { .. } => code!("notice-jobserver-unusable"),
             Notice::InDiff { .. } => code!("notice-in-diff"),
             Notice::SkippedTests { .. } => code!("notice-skipped-tests"),
             Notice::CheckoutWritten { .. } => code!("notice-checkout-written"),
@@ -273,6 +281,8 @@ impl Diagnostic for Notice {
                 ("available_mib", (*available_mib).into()),
                 ("per_worker_mib", (*per_worker_mib).into()),
             ],
+            Notice::Jobserver => vec![],
+            Notice::JobserverUnusable { cause } => vec![("cause", cause.as_str().into())],
             Notice::InDiff { skipped } => vec![("skipped", (*skipped).into())],
             Notice::SkippedTests { tests } => vec![("tests", tests.as_str().into())],
             Notice::CheckoutWritten { files } => vec![("files", files.as_str().into())],
@@ -408,6 +418,8 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             available_mib: 2048,
             per_worker_mib: 512,
         }),
+        Box::new(Notice::Jobserver),
+        Box::new(Notice::JobserverUnusable { cause: "c".into() }),
         Box::new(Notice::InDiff { skipped: 3 }),
         Box::new(Notice::SkippedTests {
             tests: "a, b".into(),

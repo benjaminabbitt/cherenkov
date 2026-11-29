@@ -26,6 +26,7 @@ cherenkov-cli.workspace = true
 cherenkov-mutation.workspace = true
 cherenkov-exec-dap.workspace = true
 cherenkov-fs.workspace = true
+cherenkov-jobserver.workspace = true
 cherenkov-run-application.workspace = true
 cherenkov-run-domain.workspace = true
 cherenkov-run-wire.workspace = true
@@ -45,6 +46,7 @@ cherenkov-wiring = { workspace = true, features = ["test-support"] }
 angzarr-ports.workspace = true
 tokio.workspace = true
 test-dir.workspace = true
+jobserver.workspace = true
 
 [lints]
 workspace = true

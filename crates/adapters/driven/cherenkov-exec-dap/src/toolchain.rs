@@ -285,7 +285,9 @@ pub fn rust_test_args(names: &[String], skips: &[String]) -> Vec<String> {
 /// literally. With several names of differing depth, a level's alternation
 /// applies to every test that reaches it (Go's rule).
 pub fn go_test_args(names: &[String], skips: &[String]) -> Vec<String> {
-    let mut args = Vec::new();
+    // One parallel test at a time, as the Rust programs run one thread:
+    // concurrency is the workers' (`GOMAXPROCS` stays Go's own).
+    let mut args = vec!["-test.parallel=1".to_string()];
     for (flag, list) in [("-test.run", names), ("-test.skip", skips)] {
         if !list.is_empty() {
             args.push(flag.to_string());

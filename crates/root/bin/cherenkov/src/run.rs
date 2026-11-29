@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use coded_diagnostic::Report;
 use presentation::Format;
@@ -24,6 +24,7 @@ use cherenkov_exec_dap::toolchain::{
     workspace_packages,
 };
 use cherenkov_exec_dap::viability::{self, RustcRejects};
+use cherenkov_jobserver::{Throttle, Throttled};
 use cherenkov_mutation::diff::AddedLines;
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::operator_set::OperatorSet;
@@ -360,6 +361,7 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
         .iter()
         .map(|program| routed(asked, &cargo, &packages, &scope, program))
         .collect();
+    let budget = jobserver_budget(asked.say);
     // One executor per test program for each worker; every worker has its
     // own GDB sessions. A program judges the mutants routed to it.
     let set = || -> Vec<Box<dyn MutantExecutor + Send>> {
@@ -395,7 +397,11 @@ fn run_rust(asked: &Asked) -> Result<(), CliError> {
                 // Outside the routing: rustc's rejection is unviable in every
                 // program, also in one that is not asked to judge the mutant.
                 let checked = RustcRejects::new(judging, rejected.clone());
-                Box::new(NotRun::new(checked, reasons.clone())) as Box<dyn MutantExecutor + Send>
+                let executor = NotRun::new(checked, reasons.clone());
+                match &budget {
+                    Some(throttle) => Box::new(Throttled::new(executor, throttle.clone())),
+                    None => Box::new(executor) as Box<dyn MutantExecutor + Send>,
+                }
             })
             .collect()
     };
@@ -718,6 +724,38 @@ fn plan_language(
         .filter(|p| p.lang.as_str() == lang)
         .collect();
     Ok(plan_selected(root, &syntax, &profiles, sets, selection)?.plans)
+}
+
+/// What joining the make jobserver the environment names came to.
+static JOBSERVER: OnceLock<Result<Option<Arc<Throttle>>, String>> = OnceLock::new();
+
+/// Join the make jobserver the environment names (`CARGO_MAKEFLAGS`,
+/// `MAKEFLAGS`), if it names one. Called first in `main`: the descriptors it
+/// names are taken over before the process opens any of its own.
+pub fn join_jobserver() {
+    let joined = cherenkov_jobserver::from_env()
+        .map(|found| found.map(Arc::new))
+        .map_err(|e| e.to_string());
+    let _ = JOBSERVER.set(joined);
+}
+
+/// The jobserver joined, when there is one: the workers each run on a token
+/// of it. Says when it applies, and when it names one that could not be
+/// joined; with none, the workers are `--jobs` or the machine's.
+fn jobserver_budget(say: &Say) -> Option<Arc<Throttle>> {
+    match JOBSERVER.get() {
+        Some(Ok(Some(throttle))) => {
+            say.say(&Notice::Jobserver);
+            Some(throttle.clone())
+        }
+        Some(Err(cause)) => {
+            say.say(&Notice::JobserverUnusable {
+                cause: cause.clone(),
+            });
+            None
+        }
+        _ => None,
+    }
 }
 
 /// Workers for a machine with `cpus` and `available` bytes of memory, each

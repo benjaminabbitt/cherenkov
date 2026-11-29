@@ -53,6 +53,7 @@ def read():
     return json.loads(inp.read(length))
 
 PLAY = __PLAY__
+LAUNCH_LOG = "__LAUNCH_LOG__"
 
 def play():
     for delay, name, body in PLAY:
@@ -67,6 +68,9 @@ while True:
     cmd = req["command"]
     if cmd == "launch":
         launch_req = req
+        if not LAUNCH_LOG.startswith("__"):
+            with open(LAUNCH_LOG, "w") as log:
+                json.dump(req["arguments"], log)
     elif cmd == "configurationDone":
         respond(req)
         respond(launch_req)
@@ -99,7 +103,11 @@ fn session(name: &str, play: &str) -> (GdbSession, TestDir) {
 fn session_of(name: &str, play: &str, libtest: bool) -> (GdbSession, TestDir) {
     let dir = TestDir::new(&format!("cherenkov-gdb-fake-{name}"));
     let gdb = dir.join("gdb");
-    std::fs::write(&gdb, FAKE_GDB.replace("__PLAY__", play)).unwrap();
+    let script = FAKE_GDB.replace("__PLAY__", play).replace(
+        "__LAUNCH_LOG__",
+        &dir.join("launch.json").display().to_string(),
+    );
+    std::fs::write(&gdb, script).unwrap();
     std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
     let config = GdbConfig {
         gdb,
@@ -111,6 +119,61 @@ fn session_of(name: &str, play: &str, libtest: bool) -> (GdbSession, TestDir) {
         libtest,
     };
     (start(&config), dir)
+}
+
+/// The environment a fake GDB was asked to launch the program with, for a
+/// configuration with `env` added.
+fn launched_env(name: &str, env: &[(&str, &str)]) -> serde_json::Value {
+    let dir = TestDir::new(&format!("cherenkov-gdb-fake-{name}"));
+    let gdb = dir.join("gdb");
+    let log = dir.join("launch.json");
+    let script = FAKE_GDB
+        .replace("__PLAY__", "[]")
+        .replace("__LAUNCH_LOG__", &log.display().to_string());
+    std::fs::write(&gdb, script).unwrap();
+    std::fs::set_permissions(&gdb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let config = GdbConfig {
+        gdb,
+        test_binary: Path::new("/nonexistent/tests").to_path_buf(),
+        test_args: Vec::new(),
+        cwd: None,
+        env: env
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect(),
+        source_root: None,
+        libtest: true,
+    };
+    let _session = start(&config);
+    let launch: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&log).unwrap()).unwrap();
+    launch["env"].clone()
+}
+
+#[test]
+fn test_a_program_without_configured_environment_runs_one_test_thread() {
+    // Only meaningful when the host sets no choice of its own.
+    if std::env::var_os("RUST_TEST_THREADS").is_some() {
+        return;
+    }
+    let env = launched_env("threads-default", &[]);
+    assert_eq!(env["RUST_TEST_THREADS"], "1");
+}
+
+#[test]
+fn test_a_configured_test_thread_count_is_kept() {
+    let env = launched_env("threads-configured", &[("RUST_TEST_THREADS", "3")]);
+    assert_eq!(env["RUST_TEST_THREADS"], "3");
+}
+
+#[test]
+fn test_configured_variables_other_than_threads_still_get_one_test_thread() {
+    if std::env::var_os("RUST_TEST_THREADS").is_some() {
+        return;
+    }
+    let env = launched_env("threads-other", &[("CARGO_PKG_NAME", "x")]);
+    assert_eq!(env["RUST_TEST_THREADS"], "1");
+    assert_eq!(env["CARGO_PKG_NAME"], "x");
 }
 
 /// Start the session. Another test's thread forking while this one has the

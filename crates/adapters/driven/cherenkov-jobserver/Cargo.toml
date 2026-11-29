@@ -1,0 +1,16 @@
+[package]
+name = "cherenkov-jobserver"
+description = "A GNU make jobserver as the run's CPU budget: the tokens a run's workers take, so several runs and a hook share one."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+jobserver.workspace = true
+cherenkov-mutation.workspace = true
+cherenkov-run-ports.workspace = true
+
+[lints]
+workspace = true

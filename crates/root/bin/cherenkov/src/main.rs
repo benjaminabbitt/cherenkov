@@ -184,7 +184,10 @@ struct RunArgs {
     /// Workers running mutants at once, and test programs prepared at
     /// once. Each worker has its own debugger sessions; a project whose
     /// test programs share files or ports may need 1. Default: as many
-    /// as the machine's cores and memory allow.
+    /// as the machine's cores and memory allow. Each worker runs its test
+    /// program on one test thread. Under a GNU make jobserver (cargo's
+    /// `CARGO_MAKEFLAGS`, `MAKEFLAGS`) the workers running at once are
+    /// also bound by its tokens, shared with the other runs under it.
     #[arg(long)]
     jobs: Option<usize>,
     /// An argument for cargo when it builds and checks the tests, as the
@@ -271,6 +274,9 @@ fn parse() -> Result<(Cli, ExitStatuses), clap::Error> {
 }
 
 fn main() -> ExitCode {
+    // First, before the process opens a file of its own: the jobserver it was
+    // started under is joined from the descriptors its parent passed.
+    run::join_jobserver();
     let catalog = match catalog() {
         Ok(catalog) => Arc::new(catalog),
         Err(e) => {

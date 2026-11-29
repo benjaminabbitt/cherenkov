@@ -268,6 +268,27 @@ Development recipes (`justfile`):
   `just check`)
 - `just plan <dir>`: list planned mutants for a directory
 
+### Concurrency
+
+Concurrency is the workers': a run has `--jobs` workers (default: as many as
+the machine's cores and memory allow), and each runs its test program on one
+libtest thread (`RUST_TEST_THREADS=1`, which a `harness = false` program reads
+too; a value already in the run's environment is kept) and Go's tests
+one at a time (`-test.parallel=1`; `GOMAXPROCS` is Go's own). Under a GNU make jobserver (`CARGO_MAKEFLAGS` or
+`MAKEFLAGS` naming `--jobserver-auth=R,W` or `fifo:PATH`, as cargo and make pass it) a worker holds one token of it while it
+runs a program (the process's own token for one worker, the jobserver's for
+the rest), so any number of runs and a hook under one jobserver run no more
+workers at once than it allows. A run says which applied: the `workers`
+notice for the machine's size, and `workers share a make jobserver` for a
+jobserver. Without one, nothing is bound but `--jobs`. The protocol is the `jobserver` crate's, behind
+`cherenkov-jobserver` (a helper thread asks it for a token when a worker waits
+for one). The workspace's one `unsafe` is there: `inherited()` calls the
+crate's `Client::from_env_ext`, which is `unsafe` because it takes ownership
+of the inherited descriptors; its `// SAFETY:` comment says why that holds
+(joined once, at the start of a run, before the process opens a file of its
+own). `unsafe_code` is `deny` in the workspace lints, that function carries
+the only `allow`, and `tests/unsafe_sites.rs` of that crate counts it.
+
 ## Fidelity
 
 A debugger mutant is only useful if it behaves like the source mutant.

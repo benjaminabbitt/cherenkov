@@ -414,6 +414,7 @@ dependencies = [
  "cherenkov-cli",
  "cherenkov-exec-dap",
  "cherenkov-fs",
+ "cherenkov-jobserver",
  "cherenkov-mutation",
  "cherenkov-run-application",
  "cherenkov-run-domain",
@@ -426,6 +427,7 @@ dependencies = [
  "cli-support",
  "coded-diagnostic",
  "globset",
+ "jobserver",
  "presentation",
  "regex",
  "serde",
@@ -518,6 +520,15 @@ dependencies = [
  "cherenkov-syntax",
  "globset",
  "walkdir",
+]
+
+[[package]]
+name = "cherenkov-jobserver"
+version = "0.1.0"
+dependencies = [
+ "cherenkov-mutation",
+ "cherenkov-run-ports",
+ "jobserver",
 ]
 
 [[package]]
@@ -1545,6 +1556,16 @@ name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "jobserver"
+version = "0.1.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+]
 
 [[package]]
 name = "js-sys"
