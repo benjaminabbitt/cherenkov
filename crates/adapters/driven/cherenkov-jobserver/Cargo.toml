@@ -12,5 +12,8 @@ jobserver.workspace = true
 cherenkov-mutation.workspace = true
 cherenkov-run-ports.workspace = true
 
+[dev-dependencies]
+cherenkov-syntax.workspace = true
+
 [lints]
 workspace = true
