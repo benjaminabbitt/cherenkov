@@ -105,7 +105,7 @@ fn test_a_jobserver_token_arriving_after_its_asker_was_served_goes_straight_back
     served.wait();
     drop(taken);
     let mut back = false;
-    for _ in 0..100 {
+    for _ in 0..30 {
         if client.available().unwrap() == 1 {
             back = true;
             break;
