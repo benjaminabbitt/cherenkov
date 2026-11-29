@@ -91,7 +91,12 @@ struct Tree(PathBuf);
 
 impl Tree {
     fn with(files: &[&str]) -> Tree {
-        let root = std::env::temp_dir().join(format!("cherenkov-fs-tree-{}", std::process::id()));
+        Tree::named("tree", files)
+    }
+
+    /// `files` under a directory of its own (tests run side by side).
+    fn named(tag: &str, files: &[&str]) -> Tree {
+        let root = std::env::temp_dir().join(format!("cherenkov-fs-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for file in files {
             let path = root.join(file);
@@ -128,4 +133,77 @@ fn test_list_leaves_out_cargo_build_output_in_every_language() {
     assert_eq!(list("go"), [PathBuf::from("calc.go")]);
     assert_eq!(list("python"), [PathBuf::from("tool.py")]);
     assert_eq!(list("rust"), [PathBuf::from("src/lib.rs")]);
+}
+
+fn rust_files(tree: &Tree) -> Vec<PathBuf> {
+    FsSourceReader::new(&tree.0, &profiles())
+        .unwrap()
+        .list(&LanguageId::new("rust"))
+        .unwrap()
+}
+
+fn paths(of: &[&str]) -> Vec<PathBuf> {
+    of.iter().map(PathBuf::from).collect()
+}
+
+// The tree has no `.git`: ignore files are honoured regardless, as ripgrep's
+// `--no-require-git` does, so a project not yet a repository (or a copy of
+// one) plans the same files.
+
+#[test]
+fn test_list_leaves_out_what_a_gitignore_ignores_with_no_git_directory() {
+    let tree = Tree::named(
+        "gitignore",
+        &[
+            ".gitignore",
+            "src/lib.rs",
+            "src/generated.rs",
+            "out/build/gen.rs",
+            "keep/out.rs",
+        ],
+    );
+    std::fs::write(tree.0.join(".gitignore"), "generated.rs\n/out/\n").unwrap();
+    assert_eq!(rust_files(&tree), paths(&["keep/out.rs", "src/lib.rs"]));
+}
+
+#[test]
+fn test_list_leaves_out_what_a_dot_ignore_file_ignores() {
+    let tree = Tree::named("dotignore", &[".ignore", "a.rs", "scratch/b.rs"]);
+    std::fs::write(tree.0.join(".ignore"), "scratch/\n").unwrap();
+    assert_eq!(rust_files(&tree), paths(&["a.rs"]));
+}
+
+#[test]
+fn test_list_applies_a_nested_gitignore_below_its_own_directory_only() {
+    let tree = Tree::named(
+        "nested",
+        &[
+            "pkg/.gitignore",
+            "pkg/skip.rs",
+            "pkg/sub/skip.rs",
+            "skip.rs",
+        ],
+    );
+    std::fs::write(tree.0.join("pkg/.gitignore"), "skip.rs\n").unwrap();
+    assert_eq!(rust_files(&tree), paths(&["skip.rs"]));
+}
+
+#[test]
+fn test_list_still_applies_the_profiles_excludes_to_what_no_gitignore_ignores() {
+    let tree = Tree::named("both", &[".gitignore", "a.rs", "b.rs", "tests/c.rs"]);
+    std::fs::write(tree.0.join(".gitignore"), "b.rs\n").unwrap();
+    assert_eq!(rust_files(&tree), paths(&["a.rs"]));
+}
+
+#[test]
+fn test_list_walks_hidden_directories_but_never_git_s_own() {
+    let tree = Tree::named("hidden", &[".tools/x.rs", ".git/hooks/y.rs", "a.rs"]);
+    assert_eq!(rust_files(&tree), paths(&[".tools/x.rs", "a.rs"]));
+}
+
+#[test]
+fn test_list_survives_a_gitignore_with_a_line_that_is_not_a_pattern() {
+    let tree = Tree::named("badpattern", &[".gitignore", "a.rs", "b.rs"]);
+    std::fs::write(tree.0.join(".gitignore"), "[\nb.rs\n").unwrap();
+    assert_eq!(rust_files(&tree), paths(&["a.rs"]));
 }

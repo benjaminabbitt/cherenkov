@@ -88,6 +88,7 @@ iced-x86 = { version = "1.22.0", default-features = false, features = ["std", "d
 gimli = { version = "0.34.0", default-features = false, features = ["read", "std", "endian-reader"] }
 object = { version = "0.41.0", default-features = false, features = ["read", "std"] }
 walkdir = "2.5.0"
+ignore = "0.4.35"
 
 [workspace.lints.rust]
 # `deny`, not `forbid`: the one function that joins the inherited jobserver
