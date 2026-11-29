@@ -841,3 +841,95 @@ fn test_run_under_a_jobserver_has_its_verdicts_and_gives_every_token_back() {
         assert_eq!(client.available().unwrap(), spare, "tokens given back");
     }
 }
+
+/// `cherenkov run` on the mixed fixture with the tools' own search path
+/// emptied: what is missing is said, and nothing runs.
+fn run_without_tools(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_cherenkov"))
+        .arg("run")
+        .arg(fixtures().join("mixed"))
+        .args(args)
+        .args(["--ephemeral", "--format", "text"])
+        .env("PATH", "/nonexistent")
+        .env("HOME", "/nonexistent")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn test_run_of_a_mixed_directory_needs_the_go_tools_unless_the_files_left_out_go() {
+    let both = run_without_tools(&[]);
+    assert!(!both.status.success());
+    let said = String::from_utf8_lossy(&both.stderr);
+    assert!(
+        said.contains("dlv"),
+        "Go is planned, so dlv is needed: {said}"
+    );
+    let rust_only = run_without_tools(&["-f", "src/**/*.rs"]);
+    let said = String::from_utf8_lossy(&rust_only.stderr);
+    assert!(
+        !said.contains("dlv") && said.contains("gdb"),
+        "Go is left out, so only the Rust tools are asked for: {said}"
+    );
+}
+
+#[test]
+#[ignore = "slow: needs gdb, cargo, dlv and go"]
+fn test_run_of_the_mixed_fixture_gives_both_languages_hand_labelled_verdicts_in_one_run() {
+    let out = run(
+        &fixtures().join("mixed"),
+        &["--operators", "breadth", "--dlv", dlv().to_str().unwrap()],
+    );
+    assert_eq!(
+        decided_lines(&out.stdout),
+        sorted_lines(fixtures().join("mixed/expected-verdicts.txt"))
+    );
+    let documents = documents(&out.stdout);
+    let count = |event: &str| documents.iter().filter(|d| d["event"] == event).count();
+    assert_eq!((count("run.started"), count("run.finished")), (1, 1));
+    let started = documents
+        .iter()
+        .find(|d| d["event"] == "run.started")
+        .unwrap();
+    let languages: Vec<&str> = started["operators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|set| set["language"].as_str().unwrap())
+        .collect();
+    assert_eq!(languages, ["go", "rust"]);
+    let finished = documents.last().unwrap();
+    assert_eq!(finished["status"], "complete");
+    let counted: u64 = finished["counts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|n| n.as_u64().unwrap())
+        .sum();
+    assert_eq!(counted, 28, "the two fixtures' mutants, counted once");
+    // A Go mutant is never held to the Rust build's reasons.
+    for mutant in decided(&out.stdout) {
+        assert_ne!(mutant["reason_code"], "not-in-build", "{mutant}");
+    }
+}
+
+#[test]
+#[ignore = "slow: needs gdb, cargo, dlv and go"]
+fn test_run_of_the_mixed_fixture_with_one_worker_has_the_same_verdicts_as_with_several() {
+    let dlv = dlv();
+    let verdicts = |jobs: &str| {
+        let out = run(
+            &fixtures().join("mixed"),
+            &[
+                "--operators",
+                "breadth",
+                "--dlv",
+                dlv.to_str().unwrap(),
+                "--jobs",
+                jobs,
+            ],
+        );
+        decided_lines(&out.stdout)
+    };
+    assert_eq!(verdicts("1"), verdicts("3"));
+}

@@ -172,6 +172,9 @@ message PreparationReported {
   // When it did not pass, the failing tests the program's output names.
   repeated string baseline_failures = 10;
   // Which tests call each mutant's function, where the executor can tell.
+  // A mutant the program does not judge (another language's) is not called
+  // in it, whatever the executor can tell: the run's routing of mutants to
+  // programs.
   optional Drives drives = 11;
   // `selection_reason`, coded. A fact recorded before it was added holds the
   // string only.
