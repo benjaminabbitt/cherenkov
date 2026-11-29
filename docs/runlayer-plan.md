@@ -149,7 +149,7 @@ executable and put the run on the bus.
   crate's rules version is 0.5.0. A snapshot whose tallies sum past its
   `planned` is refused on restore.
 - **Locations**: the store in `.cherenkov/store/runs.sqlite`, git-ignored by
-  a `.gitignore` of its own directory; the verdict file
+  the names of its files in a `.gitignore` of its own directory; the verdict file
   `.cherenkov/verdicts.jsonl`, committed.
 
 ## What we build on
@@ -707,7 +707,7 @@ the process. The owner dropped store-jsonl and DuckDB as stores in favour of
 angzarr's `angzarr-store-sqlite` (pinned at the same commit, `71b453a`, which
 has it; no bump was needed). What was done:
 - `cherenkov-run-store` opens it (`open(path)`, `in_project(root)` for
-  `.cherenkov/store/runs.sqlite` with a `.gitignore` of `*` beside it,
+  `.cherenkov/store/runs.sqlite` with a `.gitignore` naming its files beside it,
   `memory()` for the in-memory store). `cherenkov run` keeps the run there by
   default; `--store FILE` names another, `--ephemeral` keeps nothing.
   `cherenkov-wiring` has `start`, `start_on` and `start_in_file`, which open

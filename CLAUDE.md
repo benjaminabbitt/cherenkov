@@ -100,7 +100,15 @@ of `arch-rules.toml` without the owner's ruling (the six there are marked
 # The store
 
 `cherenkov run` keeps its run in a SQLite store (`.cherenkov/store/runs.sqlite`
-under the project, or `--store FILE`; `--ephemeral` keeps nothing). One
+under the project, or `--store FILE`; `--ephemeral` keeps nothing).
+The store's directory (the default one, or the one `--store FILE` names)
+gets a `.gitignore` naming the store's own files, anchored to that directory
+(`/runs.sqlite`, `-wal`, `-shm`, `.lock`, `.holder` and angzarr's migration
+backups `.pre-*`; never `*`, owner ruling 2026-11-29): `cherenkov-run-store`'s
+`ignore_store` appends the entries a `.gitignore` there lacks after a
+`# cherenkov store` marker, never changes or reorders its other lines, is
+idempotent, and replaces a first line of `*` (what earlier versions wrote) by
+the names. `--ephemeral` writes nothing. One
 process holds a store at a time: `cherenkov-run-store`'s `lock` takes
 rust-support's `file-lock` (`flock` on `<store>.lock`, never waited for) with the
 holder's record beside it (`<store>.holder`), and a second run, or a `store

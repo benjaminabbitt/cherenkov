@@ -281,7 +281,8 @@ error is 48); no success says more than "ok", so 17 ("would change") is
 never used.
 
 A run is kept in a store (`.cherenkov/store/runs.sqlite`, or `--store FILE`;
-`--ephemeral` keeps nothing), one process at a time: a second `cherenkov run`
+`--ephemeral` keeps nothing; the store's directory gets a `.gitignore` naming
+the store's files, by name, never `*`), one process at a time: a second `cherenkov run`
 on a held store is refused at once, naming the holder. Every run is kept;
 in the purge build (`cargo build --features purge`, released as
 `cherenkov-purge`; the default build is append-only) `cherenkov store prune
