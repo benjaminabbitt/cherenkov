@@ -4,10 +4,41 @@ default: check
 # github.com.
 check: fmt-check lint lint-arch test-hooks test
 
+# Run one gate quietly: `command` with all its output to <GATE_LOG_DIR>/<step>.log
+# (default target/logs), timed. A pass prints one line, `ok   <step> (<scope>)
+# <secs>`; a failure prints one line to stderr, `FAIL <step>: <reason> (full
+# log: <log>)`, the reason the log's first error or failing test (else the
+# exit code). Exits with the command's own code. Every gate of `check` and
+# `check-purge` runs through it (scripts/test-run.sh), so a push prints a line
+# a gate, not the tests' names.
+[positional-arguments]
+[no-exit-message]
+_run step scope +command:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    step=$1 scope=$2
+    shift 2
+    logs=${GATE_LOG_DIR:-target/logs}
+    mkdir -p "$logs"
+    log="$logs/$step.log"
+    start=$(date +%s%N)
+    "$@" > "$log" 2>&1
+    rc=$?
+    ms=$((($(date +%s%N) - start) / 1000000))
+    if [ "$rc" -eq 0 ]; then
+        printf 'ok   %s (%s) %d.%ds\n' "$step" "$scope" $((ms / 1000)) $((ms % 1000 / 100))
+        exit 0
+    fi
+    reason=$(grep -m1 -E '^error|^test .* FAILED$|panicked at' "$log" || true)
+    printf 'FAIL %s: %s (full log: %s)\n' "$step" "${reason:-exit $rc}" "$log" >&2
+    exit "$rc"
+
 # The pre-push gate's own test: push-check fed synthetic pushes, its check a
 # stub (scripts/test-push-check.sh). It guards main, so it runs in every check.
+[no-exit-message]
 test-hooks:
-    scripts/test-push-check.sh
+    @just --justfile '{{justfile()}}' _run test-hooks scripts scripts/test-push-check.sh
+    @just --justfile '{{justfile()}}' _run test-run scripts scripts/test-run.sh
 
 # The purge flavour (`--features purge`, the build that can delete: `store
 # prune`); `check` is the default one, append-only. CI runs both. The arch and
@@ -40,14 +71,17 @@ install-purge:
 fmt:
     cargo fmt --all
 
+[no-exit-message]
 fmt-check:
-    cargo fmt --all -- --check
+    @just --justfile '{{justfile()}}' _run fmt-check workspace cargo fmt --all -- --check
 
+[no-exit-message]
 lint:
-    cargo clippy --workspace --all-targets -- -D warnings
+    @just --justfile '{{justfile()}}' _run lint workspace cargo clippy --workspace --all-targets -- -D warnings
 
+[no-exit-message]
 lint-purge:
-    cargo clippy --workspace --all-targets --features purge -- -D warnings
+    @just --justfile '{{justfile()}}' _run lint-purge workspace cargo clippy --workspace --all-targets --features purge -- -D warnings
 
 # arch-lint at rust-support's pinned commit (the one Cargo.toml pins for
 # cli-support), installed once into the cache.
@@ -57,7 +91,11 @@ arch_lint := arch_lint_root / "bin/arch-lint"
 
 # The workspace's dependency edges against arch-rules.toml: a crate's
 # directory, crates/<ring>/<role>/<crate>, is its role.
+[no-exit-message]
 lint-arch:
+    @just --justfile '{{justfile()}}' _run lint-arch workspace just --justfile '{{justfile()}}' _lint-arch
+
+_lint-arch:
     #!/usr/bin/env bash
     set -euo pipefail
     if ! grep -q 'rust-support", rev = "{{arch_lint_rev}}"' Cargo.toml; then
@@ -68,12 +106,17 @@ lint-arch:
         --rev {{arch_lint_rev}} arch-lint --locked --root '{{arch_lint_root}}'
     '{{arch_lint}}' --manifest-path Cargo.toml --rules arch-rules.toml
 
+[no-exit-message]
 test:
-    cargo test --workspace
+    @just --justfile '{{justfile()}}' _run test workspace cargo test --workspace
 
 # The tests of the named crates only (`just test-pkg cherenkov-exec-dap`),
 # for the gates under a change that does not reach the whole workspace.
+[no-exit-message]
 test-pkg +crates:
+    @just --justfile '{{justfile()}}' _run test-pkg "{{crates}}" just --justfile '{{justfile()}}' _test-pkg {{crates}}
+
+_test-pkg +crates:
     #!/usr/bin/env bash
     set -euo pipefail
     args=()
@@ -82,11 +125,13 @@ test-pkg +crates:
 
 # One crate's tests with the test harness's own arguments (a name filter,
 # `-- --ignored`): `just test-crate cherenkov-exec-dap live_baseline -- --ignored`.
+[no-exit-message]
 test-crate crate *args:
-    cargo test -p {{crate}} {{args}}
+    @just --justfile '{{justfile()}}' _run test-crate {{crate}} cargo test -p {{crate}} {{args}}
 
+[no-exit-message]
 test-purge:
-    cargo test --workspace --features purge
+    @just --justfile '{{justfile()}}' _run test-purge workspace cargo test --workspace --features purge
 
 # The program that deletes: `cherenkov` built with the purge feature (the
 # release names it cherenkov-purge). Prints its path.
@@ -102,8 +147,9 @@ test-slow:
 # mutant rustc compiles from the same source, natively, over edge values and
 # seeded random inputs (every value of an 8-bit type), and the committed
 # isa/tierp-shapes.toml against what the gate finds.
+[no-exit-message]
 tierp-gate:
-    cargo test -p cherenkov-exec-dap --test tierp_gate
+    @just --justfile '{{justfile()}}' _run tierp-gate cherenkov-exec-dap cargo test -p cherenkov-exec-dap --test tierp_gate
 
 # Regenerate isa/tierp-shapes.toml with the toolchain in use and fail on any
 # difference from the committed one (CI: a toolchain bump; commit the result).
