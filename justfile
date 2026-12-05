@@ -71,6 +71,20 @@ lint-arch:
 test:
     cargo test --workspace
 
+# The tests of the named crates only (`just test-pkg cherenkov-exec-dap`),
+# for the gates under a change that does not reach the whole workspace.
+test-pkg +crates:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=()
+    for crate in {{crates}}; do args+=(-p "$crate"); done
+    cargo test "${args[@]}"
+
+# One crate's tests with the test harness's own arguments (a name filter,
+# `-- --ignored`): `just test-crate cherenkov-exec-dap live_baseline -- --ignored`.
+test-crate crate *args:
+    cargo test -p {{crate}} {{args}}
+
 test-purge:
     cargo test --workspace --features purge
 
