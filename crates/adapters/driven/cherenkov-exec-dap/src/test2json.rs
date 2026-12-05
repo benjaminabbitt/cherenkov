@@ -114,7 +114,9 @@ pub fn tool_of(go: &Path) -> Result<PathBuf, ExecError> {
 /// A running `test2json`: lines fed to it come back as events, counted.
 pub struct Test2Json {
     pid: u32,
-    stdin: Mutex<Option<ChildStdin>>,
+    /// Shared so a write is made without the lock held: a wedged tool must not
+    /// keep [`Test2Json::finish`] from ending it, which is what unwedges the write.
+    stdin: Mutex<Option<Arc<ChildStdin>>>,
     child: Mutex<Option<Child>>,
     reader: Mutex<Option<JoinHandle<()>>>,
     seen: Arc<Seen>,
@@ -134,7 +136,7 @@ impl Test2Json {
                     detail: e.to_string(),
                 })
             })?;
-        let stdin = child.stdin.take();
+        let stdin = child.stdin.take().map(Arc::new);
         let stdout = child.stdout.take();
         let seen = Arc::new(Seen::default());
         let reading = seen.clone();
@@ -168,12 +170,19 @@ impl Test2Json {
 
     /// Give `text` (program output, whole lines) to the tool.
     pub fn feed(&self, text: &str) {
-        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-        let written = stdin
-            .as_mut()
-            .map(|pipe| pipe.write_all(text.as_bytes()).and_then(|()| pipe.flush()));
-        if matches!(written, Some(Err(_))) {
-            *stdin = None;
+        let pipe = self
+            .stdin
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(pipe) = pipe else { return };
+        let mut pipe = &*pipe;
+        if pipe
+            .write_all(text.as_bytes())
+            .and_then(|()| pipe.flush())
+            .is_err()
+        {
+            *self.stdin.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
     }
 

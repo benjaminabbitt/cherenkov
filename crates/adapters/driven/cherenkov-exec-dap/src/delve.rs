@@ -87,7 +87,10 @@ impl Feed {
     }
 
     fn line(&self, line: &str) {
-        if let Some(tool) = self.slot().as_ref() {
+        // The write is made outside the slot's lock: a wedged tool must not
+        // keep `detach` from taking the tool to end it.
+        let tool = self.slot().clone();
+        if let Some(tool) = tool {
             tool.feed(line);
         }
     }

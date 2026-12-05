@@ -190,3 +190,29 @@ fn test_the_marker_is_taken_off_wherever_it_stands_in_a_line() {
     assert_eq!(unmarked("x\u{16}--- PASS: TestX\n"), "x--- PASS: TestX\n");
     assert_eq!(unmarked("plain\n"), "plain\n");
 }
+
+#[test]
+fn test_detaching_does_not_wait_on_a_feed_write_that_is_wedged() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("cherenkov-feed-wedged-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tool = dir.join("test2json");
+    // A tool that never reads its stdin: a write to it fills the pipe and waits.
+    std::fs::write(&tool, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let feed = Arc::new(Feed::default());
+    feed.attach(Arc::new(Test2Json::start(&tool).unwrap()));
+    let writer = Arc::clone(&feed);
+    thread::spawn(move || writer.line(&"x".repeat(1 << 20)));
+    thread::sleep(Duration::from_millis(300));
+    let (done, detached) = mpsc::channel();
+    let detaching = Arc::clone(&feed);
+    thread::spawn(move || {
+        detaching.detach();
+        let _ = done.send(());
+    });
+    assert!(
+        detached.recv_timeout(Duration::from_secs(15)).is_ok(),
+        "detach waited on the wedged write"
+    );
+}
