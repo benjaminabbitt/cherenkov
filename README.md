@@ -195,6 +195,17 @@ libtest name exactly (`--skip NAME --exact`), Go passes `-test.skip`. The run sa
 which tests were left out on stderr (`cherenkov: tests left out of judging (--skip-test): ...`),
 so a verdict is read as judged without them.
 
+A test program's first, unmutated run (the baseline every mutant's time limit is
+derived from) is hung when no test of it completes within `baseline_test_timeout`
+seconds of `.cargo/mutants.toml` (default 120: the longest one test may take under
+the debugger), however many tests the program has. A program of 740 tests that
+completes one every few seconds is not hung; one test that stops is, one
+`baseline_test_timeout` after the last. It is cherenkov's own key, which
+cargo-mutants ignores; raise it for a program whose slowest test needs longer.
+A Rust program whose tests cannot be seen completing (it is not libtest's) and a
+Go program (whose plain output names no passed test) are given the key's seconds
+for each test they list, and for one when they list none.
+
 `--operators` defaults to `cargo-mutants` for Rust and `breadth` for Go and Python. `--exclude GLOB` skips more files.
 
 ### Building the project: `cherenkov.toml`

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cherenkov_exec_dap::reason::Reason;
 use cherenkov_exec_dap::routing::NotRun;
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, Tier};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Driven, ExecError, MutantExecutor};
@@ -28,7 +28,7 @@ impl MutantExecutor for Program {
         }
         .into())
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(RawOutcome::Exited {
             code: 0,
             tier: Tier::P,
@@ -134,7 +134,7 @@ fn test_a_recording_a_program_cannot_make_stays_none() {
         fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
             unreachable!()
         }
-        fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
             unreachable!()
         }
     }

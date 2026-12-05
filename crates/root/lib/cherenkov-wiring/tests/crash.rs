@@ -17,7 +17,7 @@ mod common;
 
 use angzarr_embedded::OnRetryable;
 use angzarr_embedded::angzarr_ports::{ListStreams, SnapshotStore, StreamRef};
-use cherenkov_mutation::execution::{Budget, Observed};
+use cherenkov_mutation::execution::{Budget, Observed, Patience};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_application::covers::{mutant_cover, run_cover};
 use cherenkov_run_application::layer::{self, Started, Workers};
@@ -47,7 +47,7 @@ impl MutantExecutor for Counted {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }

@@ -248,7 +248,7 @@ fn test_a_failed_check_ends_the_settling() {
 
 // --- The executor that reports what rustc rejects.
 
-use cherenkov_mutation::execution::{Budget, Observed, TestReport, TestResult};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, TestReport, TestResult};
 
 /// The reports a run of `Fixed` makes.
 fn reported() -> Vec<TestReport> {
@@ -273,7 +273,7 @@ impl MutantExecutor for Fixed {
             output_tail: None,
         })
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(Observed {
             outcome: self.0.clone(),
             tests: reported(),
@@ -344,7 +344,7 @@ fn test_what_rustc_rejects_is_unviable_and_never_run_and_the_rest_is_left_alone(
         "what the inner executor reported is forwarded whole"
     );
     assert_eq!(
-        executor.baseline(budget).unwrap().tests,
+        executor.baseline(Patience::default()).unwrap().tests,
         reported(),
         "and so is its baseline"
     );
@@ -594,7 +594,7 @@ impl MutantExecutor for Spy {
         }
         .into())
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(RawOutcome::NotReached {
             why: Report::new("b"),
         }
@@ -630,7 +630,7 @@ fn test_everything_else_is_the_inner_executors() {
     let plan = plan_of("p");
     assert_eq!(executor.describe().as_deref(), Some("spy"));
     assert_eq!(
-        executor.baseline(budget).unwrap(),
+        executor.baseline(Patience::default()).unwrap(),
         RawOutcome::NotReached {
             why: Report::new("b")
         }
@@ -676,7 +676,7 @@ impl MutantExecutor for Counting {
     ) -> Result<Observed, ExecError> {
         unreachable!("never run")
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         unreachable!("never run")
     }
     fn canceller(&self) -> std::sync::Arc<dyn cherenkov_run_ports::executor::Cancel> {
@@ -784,7 +784,7 @@ impl MutantExecutor for Uncalled {
     ) -> Result<Observed, ExecError> {
         unreachable!("a mutant nothing calls is not run")
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         unreachable!("no baseline here")
     }
     fn driven(

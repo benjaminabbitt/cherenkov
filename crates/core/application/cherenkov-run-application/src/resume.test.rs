@@ -9,7 +9,7 @@ use std::time::Duration;
 #[cfg(feature = "purge")]
 use angzarr_embedded::angzarr_ports::tombstone;
 use angzarr_embedded::v1::Uuid;
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, Tier};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_domain::events::{MutantEvent, RunEvent, mutant_event, run_event};
 use cherenkov_run_domain::{RunStatus, Verdict};
@@ -82,7 +82,7 @@ impl MutantExecutor for Executor {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }
@@ -509,8 +509,8 @@ fn routed(
             };
             self.inner.run(&tagged, budget)
         }
-        fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
-            self.inner.baseline(budget)
+        fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError> {
+            self.inner.baseline(patience)
         }
     }
     let set = (0..2)

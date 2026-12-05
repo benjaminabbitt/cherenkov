@@ -12,7 +12,7 @@ use cherenkov_exec_dap::isa::Isa;
 use cherenkov_exec_dap::native::NativeSession;
 use cherenkov_exec_dap::reason::Reason;
 use cherenkov_exec_dap::tierp::{Patch, Unpatchable, derive};
-use cherenkov_mutation::execution::{Budget, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Patience, RawOutcome, Tier};
 use cherenkov_mutation::operator::catalog;
 use cherenkov_mutation::plan::{MutantPlan, plan_file};
 use cherenkov_mutation::syntax::LanguageId;
@@ -91,6 +91,12 @@ fn plan(operator: &str, line: u32) -> MutantPlan {
         .into_iter()
         .find(|p| p.operator == operator && p.stop_at.line == line)
         .unwrap()
+}
+
+fn patience() -> Patience {
+    Patience {
+        per_test: Duration::from_secs(30),
+    }
 }
 
 fn budget() -> Budget {
@@ -176,7 +182,7 @@ fn test_live_executor_baseline_passes_and_mutants_kill_or_survive() {
         }
         other => panic!("{other:?}"),
     };
-    assert_eq!(code(exec.baseline(budget()).unwrap().outcome), 0);
+    assert_eq!(code(exec.baseline(patience()).unwrap().outcome), 0);
     assert_ne!(
         code(
             exec.run(&plan("negate-condition", 12), budget())
@@ -241,7 +247,7 @@ fn test_live_executor_reports_the_go_tests_a_mutant_failed_and_none_for_a_pass()
             }),
         }]
     );
-    let baseline = exec.baseline(budget()).unwrap();
+    let baseline = exec.baseline(patience()).unwrap();
     assert!(
         baseline.tests.is_empty(),
         "a quiet pass names no test: {baseline:?}"
@@ -255,8 +261,8 @@ fn test_live_run_past_budget_times_out() {
     // A 1 ms budget cannot fit even the unmutated run.
     let mut exec = DelveExecutor::new(live.config.clone(), Isa::amd64());
     let raw = exec
-        .baseline(Budget {
-            timeout: Duration::from_millis(1),
+        .baseline(Patience {
+            per_test: Duration::from_millis(1),
         })
         .unwrap();
     assert!(

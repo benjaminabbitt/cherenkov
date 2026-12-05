@@ -54,9 +54,16 @@ pub struct Config {
     /// `--skip-test`. cargo-mutants has none: it passes `--skip` through
     /// `additional_cargo_test_args`, which is not read here.
     pub skip_test: Vec<String>,
-    /// Scale test timeouts. Cherenkov sets its own timeouts, so this is
-    /// read and not used.
+    /// Scale test timeouts. Cherenkov's mutant timeouts are a fixed
+    /// multiple of the baseline's wall (`Budget::for_mutant`), so this is
+    /// read and not used: it scales a measured baseline, and
+    /// `baseline_test_timeout` bounds the one run that has none.
     pub timeout_multiplier: Option<f64>,
+    /// Seconds one test of a test program may take, unmutated, under the
+    /// debugger: the program's first run is hung when no test completes
+    /// within it (default 120). Not cargo-mutants' key: cherenkov's own, for
+    /// a program whose slowest test needs longer (a program's size does not).
+    pub baseline_test_timeout: Option<f64>,
 }
 
 impl Config {

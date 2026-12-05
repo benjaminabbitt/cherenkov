@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use cherenkov_mutation::execution::{
-    Budget, Failure, OUTPUT_TAIL_BYTES, Observed, Outcome, RawOutcome, TestReport, TestResult,
-    Tier, Unreached, classify, combine, output_tail,
+    Budget, Failure, OUTPUT_TAIL_BYTES, Observed, Outcome, Patience, RawOutcome, TestReport,
+    TestResult, Tier, Unreached, classify, combine, output_tail,
 };
 use cherenkov_mutation::verdict::Verdict;
 use coded_diagnostic::Report;
@@ -84,6 +84,27 @@ fn test_budget_is_ten_times_baseline_plus_five_seconds() {
         Budget::from_baseline(Duration::ZERO).timeout,
         Duration::from_secs(5)
     );
+}
+
+#[test]
+fn test_a_run_that_cannot_see_tests_complete_is_given_the_time_of_all_its_tests() {
+    let patience = Patience {
+        per_test: Duration::from_secs(120),
+    };
+    assert_eq!(
+        patience.whole_run(740).timeout,
+        Duration::from_secs(120 * 740),
+        "one per-test bound for each test the program has"
+    );
+}
+
+#[test]
+fn test_a_program_of_no_known_tests_is_one_test() {
+    let patience = Patience {
+        per_test: Duration::from_secs(120),
+    };
+    assert_eq!(patience.whole_run(0).timeout, Duration::from_secs(120));
+    assert_eq!(patience.whole_run(1).timeout, Duration::from_secs(120));
 }
 
 #[test]

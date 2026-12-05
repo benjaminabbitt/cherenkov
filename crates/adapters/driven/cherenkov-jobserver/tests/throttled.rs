@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use cherenkov_jobserver::{Throttle, Throttled};
 use cherenkov_mutation::edit::Edit;
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, Tier};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::{Action, MutantPlan, Requires};
 use cherenkov_mutation::syntax::{Pos, Span};
@@ -60,7 +60,7 @@ impl MutantExecutor for Fake {
         self.working();
         Ok(exited(3))
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         self.working();
         Ok(exited(4))
     }
@@ -158,7 +158,7 @@ fn test_running_a_mutant_holds_a_token_for_the_call() {
 fn test_the_baseline_holds_a_token_for_the_call() {
     assert_eq!(
         most_together(|e| {
-            e.baseline(budget()).unwrap();
+            e.baseline(Patience::default()).unwrap();
         }),
         1
     );
@@ -202,7 +202,7 @@ fn test_the_calls_that_run_the_program_return_what_it_returned() {
         other => panic!("{other:?}"),
     };
     assert_eq!(code(executor.run(&plan(), budget()).unwrap()), 3);
-    assert_eq!(code(executor.baseline(budget()).unwrap()), 4);
+    assert_eq!(code(executor.baseline(Patience::default()).unwrap()), 4);
     assert_eq!(
         executor.driven(&[], budget()).unwrap(),
         Some(vec![Driven::Tests(vec!["a::b".into()])])

@@ -21,7 +21,7 @@ pub use crate::manifest_paths::absolutise_paths;
 use crate::progress::{Compiling, NOTICE_INTERVAL, output_streaming};
 use crate::reason::Reason;
 use crate::toolchain::CargoBuild;
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Driven, ExecError, MutantExecutor, Recording};
@@ -713,8 +713,8 @@ impl<E: MutantExecutor> MutantExecutor for RustcRejects<E> {
             None => self.inner.run(plan, budget),
         }
     }
-    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
-        self.inner.baseline(budget)
+    fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError> {
+        self.inner.baseline(patience)
     }
     fn driven(
         &mut self,

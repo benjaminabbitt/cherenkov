@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 mod common;
 
-use cherenkov_mutation::execution::{Budget, Observed};
+use cherenkov_mutation::execution::{Budget, Observed, Patience};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_application::layer::Workers;
 use cherenkov_run_domain::RunStatus;
@@ -71,7 +71,7 @@ impl MutantExecutor for Logged {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }

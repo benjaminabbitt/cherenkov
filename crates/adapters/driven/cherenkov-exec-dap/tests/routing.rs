@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cherenkov_exec_dap::routing::{OnlyJudged, reached_by_changed};
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, TestReport, TestResult, Tier};
+use cherenkov_mutation::execution::{
+    Budget, Observed, Patience, RawOutcome, TestReport, TestResult, Tier,
+};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Driven, ExecError, MutantExecutor, Recording, Selection};
@@ -32,8 +34,8 @@ impl MutantExecutor for Program {
             output_tail: None,
         })
     }
-    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
-        self.run_unused(budget)
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
+        self.run_unused(Budget::from_baseline(Duration::ZERO))
     }
     fn driven(
         &mut self,
@@ -137,7 +139,7 @@ fn test_a_program_that_cannot_record_is_left_as_it_is_with_every_test_for_every_
         fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
             unreachable!()
         }
-        fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
             unreachable!()
         }
     }
@@ -232,7 +234,7 @@ impl MutantExecutor for Noting {
     fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
         unreachable!()
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         unreachable!()
     }
     fn driven(
@@ -294,7 +296,7 @@ fn test_a_judged_program_s_runs_and_baseline_are_forwarded_with_their_tests() {
     let ran = program.run(&plan_of("mine"), BUDGET).unwrap();
     assert!(matches!(ran.outcome, RawOutcome::Exited { code: 1, .. }));
     assert_eq!(ran.tests.len(), 1, "{ran:?}");
-    let baseline = program.baseline(BUDGET).unwrap();
+    let baseline = program.baseline(Patience::default()).unwrap();
     assert!(matches!(
         baseline.outcome,
         RawOutcome::Exited { code: 0, .. }
@@ -316,7 +318,7 @@ impl MutantExecutor for Counting {
     fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
         unreachable!("never run")
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         unreachable!("never run")
     }
     fn canceller(&self) -> Arc<dyn cherenkov_run_ports::executor::Cancel> {

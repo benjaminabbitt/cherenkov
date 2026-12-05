@@ -1,9 +1,9 @@
 //! Check run-time mutants against their compiled source mutants, one by one.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use cherenkov_mutation::execution::{
-    Budget, Observed as Reported, RawOutcome, TestReport, TestResult, Tier, classify,
+    Budget, Observed as Reported, Patience, RawOutcome, TestReport, TestResult, Tier, classify,
 };
 use cherenkov_mutation::plan::{MutantPlan, render_source};
 use cherenkov_mutation::profile::Profile;
@@ -103,9 +103,6 @@ pub struct Debugger {
     tiers: std::collections::HashMap<String, Tier>,
 }
 
-/// The first, unmutated run is given this long.
-const FIRST_RUN: Duration = Duration::from_secs(120);
-
 impl Debugger {
     /// Baseline every executor: its time budget, and its tests' outcomes for
     /// a program that does not contain the mutated code.
@@ -113,7 +110,7 @@ impl Debugger {
         let mut out = Vec::new();
         for mut ex in executors {
             let Reported { outcome, tests, .. } = ex
-                .baseline(Budget::from_baseline(FIRST_RUN))
+                .baseline(Patience::default())
                 .map_err(|e| e.to_string())?;
             let RawOutcome::Exited { code: 0, wall, .. } = outcome else {
                 return Err(format!(
@@ -296,7 +293,7 @@ pub fn check(
 ) -> Result<(), String> {
     let started = Instant::now();
     let baseline = scratch
-        .run_baseline(test_args, FIRST_RUN)
+        .run_baseline(test_args, Patience::PER_TEST)
         .map_err(|e| e.to_string())?;
     if !matches!(baseline, Run::Tests(_)) {
         return Err(format!(
@@ -327,6 +324,7 @@ pub fn check(
 mod tests {
     use std::path::Path;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use cherenkov_mutation::execution::Report;
     use cherenkov_mutation::operator_set::named;
@@ -346,7 +344,7 @@ mod tests {
             Ok(self.0.clone().into())
         }
 
-        fn baseline(&mut self, _: Budget) -> Result<Reported, ExecError> {
+        fn baseline(&mut self, _: Patience) -> Result<Reported, ExecError> {
             Ok(RawOutcome::Exited {
                 code: 0,
                 tier: Tier::A,
@@ -403,7 +401,7 @@ mod tests {
             })
         }
 
-        fn baseline(&mut self, _: Budget) -> Result<Reported, ExecError> {
+        fn baseline(&mut self, _: Patience) -> Result<Reported, ExecError> {
             Ok(Reported {
                 outcome: exited(0),
                 tests: cherenkov_exec_dap::libtest::reports(BASELINE_OUTPUT),

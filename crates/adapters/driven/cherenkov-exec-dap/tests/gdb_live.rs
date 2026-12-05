@@ -11,7 +11,7 @@ use cherenkov_exec_dap::native::{NativeSession, RunEnd};
 use cherenkov_exec_dap::reason::Reason;
 use cherenkov_exec_dap::tierp::derive;
 use cherenkov_exec_dap::toolchain::{build_rust_test_binaries, build_rust_test_programs_with};
-use cherenkov_mutation::execution::{Budget, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Patience, RawOutcome, Tier};
 use cherenkov_mutation::operator::catalog;
 use cherenkov_mutation::plan::{MutantPlan, plan_file};
 use cherenkov_mutation::syntax::LanguageId;
@@ -87,6 +87,12 @@ fn plan(operator: &str, line: u32) -> MutantPlan {
         .into_iter()
         .find(|p| p.operator == operator && p.stop_at.line == line)
         .unwrap()
+}
+
+fn patience() -> Patience {
+    Patience {
+        per_test: Duration::from_secs(60),
+    }
 }
 
 fn budget() -> Budget {
@@ -311,7 +317,7 @@ fn test_live_gdb_unmutated_run_exits_zero_and_failing_run_exits_101() {
 #[ignore = "slow: needs gdb and cargo"]
 fn test_live_gdb_executor_kills_and_survives_as_labelled() {
     let mut exec = GdbExecutor::new(config(integration()), Isa::amd64());
-    assert_eq!(code(exec.baseline(budget()).unwrap().outcome), 0);
+    assert_eq!(code(exec.baseline(patience()).unwrap().outcome), 0);
     assert_eq!(
         code(
             exec.run(&plan("negate-condition", 10), budget())
@@ -536,7 +542,7 @@ fn test_live_gdb_run_capturing_returns_the_test_binarys_stdout() {
     );
     assert!(out.contains("test test_is_small ... FAILED"), "{out}");
     assert!(out.contains("test test_total ... ok"), "{out}");
-    let (raw, out) = exec.baseline_capturing(budget()).unwrap();
+    let (raw, out) = exec.baseline_capturing(patience()).unwrap();
     assert!(matches!(raw, RawOutcome::Exited { code: 0, .. }), "{raw:?}");
     assert!(out.contains("test test_is_small ... ok"), "{out}");
 }
@@ -723,4 +729,74 @@ fn test_live_a_test_binary_without_debug_info_is_an_error_not_every_mutant_skipp
     let got = exec.driven(&[plan("aor", 4)], budget());
     let err = got.expect_err("no debug info must be an error").to_string();
     assert!(err.contains("debug"), "{err}");
+}
+
+/// A libtest program of `tests` tests that each sleep `each` seconds, the
+/// last of them forever when `hang_last`, built with debug info in `dir`.
+fn sleeping_tests(dir: &Path, tests: u32, each: f64, hang_last: bool) -> PathBuf {
+    std::fs::create_dir_all(dir).unwrap();
+    let mut source = String::new();
+    for n in 1..=tests {
+        let forever = hang_last && n == tests;
+        let nap = if forever {
+            "loop { std::thread::sleep(std::time::Duration::from_secs(60)); }".to_string()
+        } else {
+            format!("std::thread::sleep(std::time::Duration::from_secs_f64({each:?}));")
+        };
+        source.push_str(&format!("#[test]\nfn t{n}() {{ {nap} }}\n"));
+    }
+    let src = dir.join("sleepy.rs");
+    std::fs::write(&src, source).unwrap();
+    let binary = dir.join("sleepy");
+    let built = std::process::Command::new("rustc")
+        .args(["--test", "-g", "-o"])
+        .arg(&binary)
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    binary
+}
+
+#[test]
+#[ignore = "slow: needs gdb and rustc"]
+fn test_live_a_program_longer_than_the_bound_whose_tests_complete_is_not_timed_out() {
+    // Six tests of 1.5 s under a 4 s bound: 9 s in all, each test well in it.
+    let dir = std::env::temp_dir().join(format!("cherenkov-live-progress-{}", std::process::id()));
+    let binary = sleeping_tests(&dir, 6, 1.5, false);
+    let mut exec = GdbExecutor::new(config(binary), Isa::amd64());
+    let observed = exec
+        .baseline(Patience {
+            per_test: Duration::from_secs(4),
+        })
+        .unwrap();
+    assert!(
+        matches!(observed.outcome, RawOutcome::Exited { code: 0, wall, .. } if wall > Duration::from_secs(4)),
+        "{:?}",
+        observed.outcome
+    );
+}
+
+#[test]
+#[ignore = "slow: needs gdb and rustc"]
+fn test_live_a_program_whose_test_hangs_is_timed_out_one_bound_after_its_last_completion() {
+    let dir = std::env::temp_dir().join(format!("cherenkov-live-stalled-{}", std::process::id()));
+    let binary = sleeping_tests(&dir, 3, 1.0, true);
+    let mut exec = GdbExecutor::new(config(binary), Isa::amd64());
+    let started = std::time::Instant::now();
+    let observed = exec
+        .baseline(Patience {
+            per_test: Duration::from_secs(4),
+        })
+        .unwrap();
+    assert!(
+        matches!(observed.outcome, RawOutcome::TimedOut { tier: Tier::P, .. }),
+        "{:?}",
+        observed.outcome
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
 }

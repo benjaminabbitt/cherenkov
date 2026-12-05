@@ -24,11 +24,21 @@ pub trait Waiting {
 /// The time one run may take: the budget plus the scheduler wait it
 /// suffered, up to the backstop.
 pub struct Allowance {
+    /// The run's own time: a window of this long from the run's start, or
+    /// from its last completed test ([`Allowance::observe`]).
     timeout: Duration,
     started: Instant,
     waiting: Box<dyn Waiting + Send>,
+    /// How far into the run the current window began.
+    window_start: Duration,
+    /// What the run had waited when the current window began.
     base: Duration,
+    /// What the current window lost to waiting.
     lost: Duration,
+    /// What the windows before it lost.
+    banked: Duration,
+    /// Tests seen completed so far.
+    completed: usize,
 }
 
 impl Allowance {
@@ -39,8 +49,11 @@ impl Allowance {
             timeout,
             started: Instant::now(),
             waiting,
+            window_start: Duration::ZERO,
             base,
             lost: Duration::ZERO,
+            banked: Duration::ZERO,
+            completed: 0,
         }
     }
 
@@ -52,21 +65,42 @@ impl Allowance {
     /// What is left of the allowance `elapsed` into the run. The wait is
     /// read only once the allowance is spent as it stands.
     pub fn left_at(&mut self, elapsed: Duration) -> Duration {
+        let elapsed = elapsed.saturating_sub(self.window_start);
         if elapsed >= self.timeout + self.lost {
             self.read();
         }
         (self.timeout + self.lost).saturating_sub(elapsed)
     }
 
+    /// `completed` tests are now seen complete: the allowance is a bound on
+    /// the time between one completion and the next, so a run that gained
+    /// one starts its window again from now.
+    pub fn observe(&mut self, completed: usize) {
+        self.observe_at(self.started.elapsed(), completed);
+    }
+
+    /// [`Allowance::observe`] `elapsed` into the run.
+    pub fn observe_at(&mut self, elapsed: Duration, completed: usize) {
+        if completed <= self.completed {
+            return;
+        }
+        self.completed = completed;
+        self.read();
+        self.banked += self.lost;
+        self.lost = Duration::ZERO;
+        self.base = self.waiting.waited();
+        self.window_start = elapsed;
+    }
+
     /// The time the run lost to waiting for a CPU, as of the last reading.
     pub fn lost(&self) -> Duration {
-        self.lost
+        self.banked + self.lost
     }
 
     /// The run is over: the time it lost to waiting for a CPU, read afresh.
     pub fn finish(&mut self) -> Duration {
         self.read();
-        self.lost
+        self.lost()
     }
 
     /// Read the wait now, up to what the backstop allows.
@@ -302,6 +336,55 @@ mod tests {
         fake.set(secs(4));
         assert_eq!(a.left_at(secs(2)), Duration::ZERO);
         assert_eq!(a.lost(), Duration::ZERO);
+    }
+
+    /// Tests complete every `every` seconds for `count` of them: each
+    /// completion is observed, and the run is never out of time between.
+    fn completes(a: &mut Allowance, every: u64, count: u64) {
+        for done in 1..=count {
+            let at = secs(every * done);
+            assert!(
+                a.left_at(at - secs(1)) > Duration::ZERO,
+                "out of time before test {done} completed"
+            );
+            a.observe_at(at, done as usize);
+        }
+    }
+
+    #[test]
+    fn test_a_run_that_keeps_completing_tests_is_never_out_of_time() {
+        // 120 s per test, a test done every 100 s, for 20 tests: 2000 s,
+        // well past the 1205 s a fixed wall would have given.
+        let mut a = Allowance::new(secs(120), Box::new(Fake::default()));
+        completes(&mut a, 100, 20);
+        assert!(a.left_at(secs(2000) + secs(19)) > Duration::ZERO);
+    }
+
+    #[test]
+    fn test_a_run_that_stops_completing_tests_is_out_of_time_one_bound_after_the_last() {
+        let mut a = Allowance::new(secs(120), Box::new(Fake::default()));
+        completes(&mut a, 100, 20);
+        // The 20th completed at 2000 s and no 21st does.
+        assert_eq!(a.left_at(secs(2000) + secs(119)), secs(1));
+        assert_eq!(a.left_at(secs(2000) + secs(120)), Duration::ZERO);
+    }
+
+    #[test]
+    fn test_the_same_count_seen_again_is_no_progress() {
+        let mut a = Allowance::new(secs(120), Box::new(Fake::default()));
+        a.observe_at(secs(100), 3);
+        a.observe_at(secs(200), 3);
+        assert_eq!(a.left_at(secs(220)), Duration::ZERO);
+    }
+
+    #[test]
+    fn test_the_wait_lost_in_every_window_is_counted_at_the_end() {
+        let fake = Fake::default();
+        let mut a = Allowance::new(secs(120), Box::new(fake.clone()));
+        fake.set(secs(5));
+        a.observe_at(secs(100), 1);
+        fake.set(secs(9));
+        assert_eq!(a.finish(), secs(9));
     }
 
     #[test]

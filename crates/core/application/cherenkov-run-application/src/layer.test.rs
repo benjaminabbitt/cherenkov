@@ -6,7 +6,7 @@ use std::time::Duration;
 use angzarr_embedded::OnRetryable;
 use angzarr_embedded::angzarr_ports::memory::MemoryStore;
 use cherenkov_embedded_edge::RunStore;
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, Tier};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_run_domain::Verdict;
 use cherenkov_run_domain::events::run_event;
@@ -97,7 +97,7 @@ impl MutantExecutor for Fake {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 
@@ -223,7 +223,7 @@ impl MutantExecutor for Broken {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(101).into())
     }
 }
@@ -255,7 +255,7 @@ impl MutantExecutor for Panicking {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         panic!("the debugger fell over");
     }
 }
@@ -315,7 +315,7 @@ impl MutantExecutor for Slow {
         Ok(exited(101).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         if self.program == "slow" {
             self.prepared.wait();
         }
@@ -410,7 +410,7 @@ impl MutantExecutor for AWaitsForB {
         Ok(exited(101).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }
@@ -671,7 +671,7 @@ impl MutantExecutor for FailsOrWaits {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         if self.broken {
             return Ok(exited(101).into());
         }
@@ -792,7 +792,7 @@ impl MutantExecutor for Noting {
         Ok(exited(101).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 

@@ -785,8 +785,15 @@ Delve; its disassembly carries no columns, so a Go mutant is located by line
 
 ### Timeouts and budgets
 
-`execution.rs:30-60`: `Budget::from_baseline` is ten times the baseline plus
-five seconds (the first run, the recording run); `Budget::for_mutant` is five
+`execution.rs`: the first, unmutated run is bound by progress, not by a wall
+(`Patience`): hung when no test completes within `per_test` (the project's
+`baseline_test_timeout`, default 120 s). Under GDB the tests' result lines are
+read as GDB forwards them, and each completion starts the window again, so the
+program's size does not matter. A session that cannot see tests complete (Go's
+plain output names no passed test; a program that is not libtest's) is given
+`per_test` for each test it lists, one when it lists none (`Patience::whole_run`).
+`Budget::from_baseline` is ten times the baseline plus five seconds (the
+recording run, from the baseline's wall); `Budget::for_mutant` is five
 times the baseline and at least two seconds; `evaluating()` triples a budget
 for tier B, which pays a debugger round trip per hit. A run past its budget
 is `Timeout`, even if its end was already queued (`native.rs`,

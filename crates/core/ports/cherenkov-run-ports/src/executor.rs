@@ -2,7 +2,7 @@
 //! the tests and reports raw facts (`cherenkov_mutation::execution`); only the
 //! core decides verdicts.
 
-use cherenkov_mutation::execution::{Budget, Observed};
+use cherenkov_mutation::execution::{Budget, Observed, Patience};
 use cherenkov_mutation::plan::MutantPlan;
 use std::sync::Arc;
 
@@ -15,8 +15,11 @@ pub trait MutantExecutor {
     /// Run the plan's mutant: what the process did and the tests it
     /// reported ([`Observed::bare`] for a backend that cannot read them).
     fn run(&mut self, plan: &MutantPlan, budget: Budget) -> Result<Observed, ExecError>;
-    /// The unmutated reference run under the same backend.
-    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError>;
+    /// The unmutated reference run under the same backend. It is hung when
+    /// no test completes within `patience`, however many tests the program
+    /// has; a program too slow to be judged says so by that, not by how
+    /// long it is.
+    fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError>;
     /// For each plan, which of the selected tests call the function it is
     /// in: the code they drive, from one unmutated run. `None` when this
     /// backend cannot tell (every plan is then run with every test).

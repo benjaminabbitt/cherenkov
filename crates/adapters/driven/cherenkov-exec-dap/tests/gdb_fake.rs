@@ -632,3 +632,66 @@ fn test_a_program_that_exits_before_main_is_reported_as_such() {
     assert!(why.contains("exited-before-main"), "{why}");
     assert!(why.contains("127"), "{why}");
 }
+
+/// A line of libtest output, `delay` seconds after the one before.
+fn result_after(delay: f64, line: &str) -> String {
+    format!(
+        r#"({delay}, "output", {{"category": "stdout", "output": {}}})"#,
+        serde_json::to_string(&format!("{line}\n")).unwrap()
+    )
+}
+
+/// A program whose tests each complete well within the bound, but which
+/// takes far longer than the bound in all, is not hung: it is run to its
+/// exit. (The bound is 4 s and the program takes 9: a fixed wall of the
+/// bound's size would have timed it out.)
+#[test]
+fn test_a_run_that_keeps_completing_tests_past_the_per_test_bound_is_run_to_its_exit() {
+    let results: Vec<String> = (1..=6)
+        .map(|n| result_after(1.5, &format!("test t{n} ... ok")))
+        .collect();
+    let play = format!(
+        r#"[{}, (0, "exited", {{"exitCode": 0}}), (0, "terminated", {{}})]"#,
+        results.join(", ")
+    );
+    let (mut session, _dir) = session("progress", &play);
+    let started = std::time::Instant::now();
+    let end = session.run_by_progress(Duration::from_secs(4)).unwrap();
+    assert_eq!(end, Some(RunEnd::Exited(0)));
+    assert!(
+        started.elapsed() > Duration::from_secs(4),
+        "the program was shorter than the bound: it proves nothing"
+    );
+}
+
+/// A program that stops completing tests is hung one bound after its last,
+/// not at the end of any wall.
+#[test]
+fn test_a_run_that_stops_completing_tests_is_timed_out_one_bound_after_the_last() {
+    let play = format!(
+        r#"[{}, {}, (60, "exited", {{"exitCode": 0}}), (0, "terminated", {{}})]"#,
+        result_after(0.5, "test t1 ... ok"),
+        result_after(1.0, "test t2 ... ok"),
+    );
+    let (mut session, _dir) = session("stalled", &play);
+    let started = std::time::Instant::now();
+    let end = session.run_by_progress(Duration::from_secs(3)).unwrap();
+    let took = started.elapsed();
+    assert_eq!(end, Some(RunEnd::TimedOut));
+    assert!(
+        took >= Duration::from_secs(4) && took < Duration::from_secs(10),
+        "timed out {took:?} in: the bound is 3 s after the last test, at 1.5 s"
+    );
+}
+
+/// A program that is not libtest has no tests to see complete: nothing runs,
+/// and the caller bounds the run itself.
+#[test]
+fn test_a_program_that_is_not_libtest_is_not_run_by_progress() {
+    let play = r#"[(0, "exited", {"exitCode": 0})]"#;
+    let (mut session, _dir) = session_of("blind", play, false);
+    assert_eq!(
+        session.run_by_progress(Duration::from_secs(3)).unwrap(),
+        None
+    );
+}

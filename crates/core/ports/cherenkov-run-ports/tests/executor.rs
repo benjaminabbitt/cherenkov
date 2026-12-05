@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, Tier};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Driven, ExecError, MutantExecutor, Selection};
 use coded_diagnostic::{Arg, Diagnostic, Report};
@@ -40,7 +40,7 @@ impl MutantExecutor for DrivenOnly {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 

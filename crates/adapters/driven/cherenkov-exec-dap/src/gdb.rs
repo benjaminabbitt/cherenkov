@@ -110,6 +110,9 @@ pub struct GdbSession {
     last_output_wait: Duration,
     /// The program is libtest's ([`GdbConfig::libtest`]).
     libtest: bool,
+    /// The run in flight is bound by progress: each test completed in the
+    /// program's output starts the run's window again.
+    counting: bool,
 }
 
 impl GdbSession {
@@ -167,6 +170,7 @@ impl GdbSession {
             functions: HashMap::new(),
             last_output_wait: LAST_OUTPUT,
             libtest: config.libtest,
+            counting: false,
         };
         session.launch(config)?;
         // An exit is caught alive, so the session stays stopped and can start
@@ -359,6 +363,9 @@ impl GdbSession {
     fn wait_end(&mut self, allowance: &mut Allowance) -> Result<Value, DapError> {
         let mut gone_since: Option<Instant> = None;
         loop {
+            if self.counting {
+                allowance.observe(self.completed_tests());
+            }
             let left = allowance.left();
             match self
                 .dap
@@ -378,6 +385,20 @@ impl GdbSession {
                 other => return other,
             }
         }
+    }
+
+    /// The tests the program has completed, as far as the output GDB has
+    /// forwarded so far says (libtest's result lines: a test is complete
+    /// when its line is, never from a count of what is listed).
+    fn completed_tests(&self) -> usize {
+        let stdout: String = self
+            .dap
+            .queued()
+            .named("output")
+            .filter(|e| e["body"]["category"].as_str().is_none_or(|c| c == "stdout"))
+            .filter_map(printed)
+            .collect();
+        crate::libtest::completed(&stdout)
     }
 
     /// How a program that disappeared without an event ended: by the signal
@@ -751,6 +772,20 @@ impl NativeSession for GdbSession {
 
     fn lost_to_load(&self) -> Duration {
         self.lost
+    }
+
+    /// A libtest program runs its tests on one thread (`RUST_TEST_THREADS=1`)
+    /// and prints each result line as the test completes, which GDB forwards
+    /// as it is written: so the run is hung when none completes in
+    /// `per_test`, however many tests the program has.
+    fn run_by_progress(&mut self, per_test: Duration) -> Result<Option<RunEnd>, ExecError> {
+        if !self.libtest {
+            return Ok(None);
+        }
+        self.counting = true;
+        let ran = self.run_reaching(&[], per_test);
+        self.counting = false;
+        ran.map(|(end, _)| Some(end))
     }
 
     fn take_output(&mut self) -> String {

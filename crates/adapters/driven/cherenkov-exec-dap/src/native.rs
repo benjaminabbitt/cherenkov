@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use crate::cancel::Watch;
 use crate::error::{NotRecorded, Session, Toolchain};
 use cherenkov_mutation::edit::Edit;
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, TestReport, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, TestReport, Tier};
 use cherenkov_mutation::plan::{Action, MutantPlan};
 use cherenkov_mutation::syntax::{Pos, Span};
 use cherenkov_mutation::token::Token;
@@ -158,6 +158,14 @@ pub trait NativeSession {
     }
     fn read(&mut self, addr: u64, len: usize) -> Result<Vec<u8>, ExecError>;
     fn write(&mut self, addr: u64, bytes: &[u8]) -> Result<(), ExecError>;
+    /// Let the program run until it exits, crashes, or goes `per_test`
+    /// without a test completing: its time is not bound, only its progress.
+    /// `None`, with nothing run, when this session cannot see tests
+    /// complete (the caller then bounds the run by its wall).
+    fn run_by_progress(&mut self, _per_test: Duration) -> Result<Option<RunEnd>, ExecError> {
+        Ok(None)
+    }
+
     /// Let the program run until it exits, crashes, or `timeout` passes.
     fn run_to_exit(&mut self, timeout: Duration) -> Result<RunEnd, ExecError> {
         self.run_reaching(&[], timeout).map(|(end, _)| end)
@@ -319,6 +327,11 @@ pub fn outcome_judged(
     if spent(judged, budget) {
         return RawOutcome::TimedOut { tier, wall };
     }
+    outcome_ended(tier, end, wall)
+}
+
+/// The facts of a run that took `wall` and ended as `end`.
+fn outcome_ended(tier: Tier, end: RunEnd, wall: Duration) -> RawOutcome {
     match end {
         RunEnd::Exited(code) => RawOutcome::Exited { code, tier, wall },
         RunEnd::Crashed { kind, message } => RawOutcome::Crashed {
@@ -329,6 +342,13 @@ pub fn outcome_judged(
         },
         RunEnd::TimedOut => RawOutcome::TimedOut { tier, wall },
     }
+}
+
+/// The facts of a baseline run bound by progress: how it ended is all that
+/// says it was hung ([`RunEnd::TimedOut`], when no test completed within the
+/// bound), however long it took in all.
+pub fn baseline_outcome(end: RunEnd, wall: Duration) -> RawOutcome {
+    outcome_ended(Tier::P, end, wall)
 }
 
 /// True once a run judged on `judged` has used more than its budget.
@@ -462,6 +482,23 @@ impl<L: Launcher> TierPExecutor<L> {
         // ran, not the time a busy machine kept it waiting.
         let ran = start.elapsed().saturating_sub(session.lost_to_load());
         Ok(outcome_of(end, ran, budget))
+    }
+
+    /// The unmutated run, bound by progress when the session sees tests
+    /// complete (hung when none does within `patience`), else by a wall
+    /// derived from the program: `patience` for each test it lists.
+    fn timed_baseline(
+        &self,
+        session: &mut L::Session,
+        patience: Patience,
+    ) -> Result<RawOutcome, ExecError> {
+        let start = Instant::now();
+        let Some(end) = session.run_by_progress(patience.per_test)? else {
+            let tests = self.launcher.listed_tests().map_or(0, |t| t.len());
+            return Self::timed_run(session, patience.whole_run(tests));
+        };
+        let ran = start.elapsed().saturating_sub(session.lost_to_load());
+        Ok(baseline_outcome(end, ran))
     }
 
     /// The plan's path as the compiler recorded it: relative to the build's
@@ -1382,9 +1419,9 @@ impl<L: Launcher> TierPExecutor<L> {
     /// The unmutated run, also returning the program's output.
     pub fn baseline_capturing(
         &mut self,
-        budget: Budget,
+        patience: Patience,
     ) -> Result<(RawOutcome, String), ExecError> {
-        self.baseline_printing(budget)
+        self.baseline_printing(patience)
             .map(|(raw, output, _)| (raw, output))
     }
 
@@ -1393,10 +1430,10 @@ impl<L: Launcher> TierPExecutor<L> {
     /// output itself): for the tail only, never for a verdict.
     fn baseline_printing(
         &mut self,
-        budget: Budget,
+        patience: Patience,
     ) -> Result<(RawOutcome, String, String), ExecError> {
         let mut session = self.acquire()?;
-        let raw = Self::timed_run(&mut session, budget)?;
+        let raw = self.timed_baseline(&mut session, patience)?;
         let output = session.take_output();
         let diagnostic = match session.take_diagnostic_output() {
             more if more.is_empty() => output.clone(),
@@ -1520,8 +1557,8 @@ impl<L: Launcher> MutantExecutor for TierPExecutor<L> {
         Ok(self.observed(outcome, &output))
     }
 
-    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
-        let ran = self.baseline_printing(budget);
+    fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError> {
+        let ran = self.baseline_printing(patience);
         let (outcome, output, diagnostic) = self.cancelled_or(ran)??;
         Ok(self.observed(outcome, &output).with_output(&diagnostic))
     }
@@ -2003,9 +2040,7 @@ mod tests {
             read: read.clone(),
         };
         let mut executor = TierPExecutor::new(launcher, Isa::amd64());
-        let observed = executor
-            .baseline(Budget::from_baseline(Duration::from_secs(1)))
-            .unwrap();
+        let observed = executor.baseline(Patience::default()).unwrap();
         let seen = read.lock().unwrap().clone();
         (observed, seen)
     }
@@ -2031,6 +2066,131 @@ mod tests {
             (code(&with), &with.tests),
             (code(&without), &without.tests),
             "verdict facts are identical with and without the tail"
+        );
+    }
+
+    /// A session that sees tests complete and says its run ended in an
+    /// exit 0; it is never run by wall time.
+    struct Watching;
+
+    impl NativeSession for Watching {
+        fn function_code(&mut self, _: &Path, _: u32) -> Result<Option<FunctionCode>, ExecError> {
+            unreachable!()
+        }
+        fn read(&mut self, _: u64, _: usize) -> Result<Vec<u8>, ExecError> {
+            unreachable!()
+        }
+        fn write(&mut self, _: u64, _: &[u8]) -> Result<(), ExecError> {
+            unreachable!()
+        }
+        fn run_reaching(&mut self, _: &[u64], _: Duration) -> Result<(RunEnd, bool), ExecError> {
+            unreachable!("a run that sees tests complete is not given a wall")
+        }
+        fn run_by_progress(&mut self, per_test: Duration) -> Result<Option<RunEnd>, ExecError> {
+            assert_eq!(per_test, Duration::from_secs(7));
+            Ok(Some(RunEnd::Exited(0)))
+        }
+    }
+
+    /// A session that cannot see tests complete, and keeps the time its
+    /// run was given.
+    struct Blind(Arc<std::sync::Mutex<Option<Duration>>>);
+
+    impl NativeSession for Blind {
+        fn function_code(&mut self, _: &Path, _: u32) -> Result<Option<FunctionCode>, ExecError> {
+            unreachable!()
+        }
+        fn read(&mut self, _: u64, _: usize) -> Result<Vec<u8>, ExecError> {
+            unreachable!()
+        }
+        fn write(&mut self, _: u64, _: &[u8]) -> Result<(), ExecError> {
+            unreachable!()
+        }
+        fn run_reaching(
+            &mut self,
+            _: &[u64],
+            timeout: Duration,
+        ) -> Result<(RunEnd, bool), ExecError> {
+            *self.0.lock().unwrap() = Some(timeout);
+            Ok((RunEnd::Exited(0), false))
+        }
+    }
+
+    /// Starts one kind of session; lists `listed` tests.
+    struct Starting<S> {
+        session: fn(&Arc<std::sync::Mutex<Option<Duration>>>) -> S,
+        given: Arc<std::sync::Mutex<Option<Duration>>>,
+        listed: Option<usize>,
+    }
+
+    impl<S: NativeSession> Launcher for Starting<S> {
+        type Session = S;
+        fn start(&self, _: &Arc<Watch>) -> Result<S, ExecError> {
+            Ok((self.session)(&self.given))
+        }
+        fn abi(&self) -> &'static str {
+            "sysv"
+        }
+        fn listed_tests(&self) -> Option<Vec<String>> {
+            self.listed
+                .map(|n| (0..n).map(|i| format!("t{i}")).collect())
+        }
+    }
+
+    #[test]
+    fn test_a_baseline_that_sees_tests_complete_is_bound_by_progress_alone() {
+        let launcher = Starting {
+            session: |_| Watching,
+            given: Arc::default(),
+            listed: Some(740),
+        };
+        let mut executor = TierPExecutor::new(launcher, Isa::amd64());
+        let observed = executor
+            .baseline(Patience {
+                per_test: Duration::from_secs(7),
+            })
+            .unwrap();
+        assert!(matches!(
+            observed.outcome,
+            RawOutcome::Exited { code: 0, .. }
+        ));
+    }
+
+    #[test]
+    fn test_a_baseline_that_cannot_see_tests_complete_is_given_a_wall_per_listed_test() {
+        let launcher = Starting {
+            session: |given| Blind(given.clone()),
+            given: Arc::default(),
+            listed: Some(3),
+        };
+        let given = launcher.given.clone();
+        let mut executor = TierPExecutor::new(launcher, Isa::amd64());
+        executor
+            .baseline(Patience {
+                per_test: Duration::from_secs(7),
+            })
+            .unwrap();
+        assert_eq!(*given.lock().unwrap(), Some(Duration::from_secs(21)));
+    }
+
+    #[test]
+    fn test_a_baseline_that_ended_after_a_long_time_is_not_timed_out_by_its_length() {
+        let long = Duration::from_secs(1400);
+        assert_eq!(
+            baseline_outcome(RunEnd::Exited(0), long),
+            RawOutcome::Exited {
+                code: 0,
+                tier: Tier::P,
+                wall: long
+            },
+            "a fixed wall judged this one hung"
+        );
+        assert_eq!(
+            baseline_outcome(RunEnd::TimedOut, long),
+            RawOutcome::TimedOut {
+                tier: Tier::P,
+                wall: long
+            }
         );
     }
 
@@ -2219,7 +2379,7 @@ mod tests {
     fn test_a_cancelled_executor_fails_its_baseline_without_starting_a_session() {
         let mut executor = own_executor();
         executor.canceller().cancel();
-        let error = executor.baseline(BUDGET).unwrap_err();
+        let error = executor.baseline(Patience::default()).unwrap_err();
         assert_eq!(error, ExecError::of(&Session::Cancelled));
         assert_eq!(starts(&executor), 0);
     }
@@ -2251,7 +2411,7 @@ mod tests {
         // The launcher's start fails: the call's own error is the answer
         // when nothing was cancelled.
         assert_eq!(
-            executor.baseline(BUDGET).unwrap_err(),
+            executor.baseline(Patience::default()).unwrap_err(),
             ExecError::of(&Session::NoRestart)
         );
         assert_eq!(starts(&executor), 1);

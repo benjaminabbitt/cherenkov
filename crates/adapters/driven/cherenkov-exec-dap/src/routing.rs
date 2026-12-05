@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, Tier};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Driven, ExecError, MutantExecutor, Recording};
@@ -121,8 +121,8 @@ impl<E: MutantExecutor> MutantExecutor for OnlyJudged<E> {
     fn run(&mut self, plan: &MutantPlan, budget: Budget) -> Result<Observed, ExecError> {
         self.inner.run(plan, budget)
     }
-    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
-        self.inner.baseline(budget)
+    fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError> {
+        self.inner.baseline(patience)
     }
     fn driven(
         &mut self,
@@ -204,8 +204,8 @@ impl<E: MutantExecutor> MutantExecutor for NotRun<E> {
         }
         self.inner.run(plan, budget)
     }
-    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
-        self.inner.baseline(budget)
+    fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError> {
+        self.inner.baseline(patience)
     }
     fn driven(
         &mut self,
@@ -261,7 +261,7 @@ impl MutantExecutor for NoExecutor {
             }),
         }))
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(Observed::bare(RawOutcome::Exited {
             code: 0,
             tier: Tier::P,

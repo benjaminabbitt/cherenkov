@@ -25,7 +25,7 @@ use cherenkov_exec_dap::toolchain::{
 use cherenkov_exec_dap::viability::{self, RustcRejects};
 use cherenkov_jobserver::{Throttle, Throttled};
 use cherenkov_mutation::diff::AddedLines;
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_mutation::types::DefaultFacts;
@@ -282,7 +282,8 @@ fn run_languages(asked: &Asked, planned: Vec<LanguagePlan>) -> Result<(), CliErr
     let plans: Vec<MutantPlan> = runnable.iter().flat_map(|p| p.plans.clone()).collect();
     let own: Vec<MutantPlan> = runnable.iter().flat_map(|p| p.own.clone()).collect();
     let viability = viability_of(&runnable);
-    on_run_layer(asked, &plans, &own, &viability, combined(&runnable, jobs))
+    let workers = combined(&runnable, jobs).patient(asked.tools.selection.patience);
+    on_run_layer(asked, &plans, &own, &viability, workers)
 }
 
 /// The workers `--jobs` did not name: a run with Rust programs is sized by
@@ -619,9 +620,6 @@ fn package_of_program<'a>(packages: &'a [Package], program: &TestProgram) -> &'a
     package_of(packages, &program.package_dir).unwrap_or_default()
 }
 
-/// The first, unmutated run of the changed tests is given this long.
-const CHANGED_FIRST_RUN: std::time::Duration = std::time::Duration::from_secs(120);
-
 /// For each package of `programs` with changed tests, the candidate mutants
 /// (`wide`'s, of `every`) those tests reach, as one recording of the
 /// changed tests alone saw them.
@@ -668,7 +666,12 @@ fn reached_by_recording(
         let executor = GdbExecutor::new(config, Isa::amd64())
             .with_source_prefix(prefix.clone())
             .with_toolchain(rustup_toolchain(&program.package_dir));
-        let found = recorded_reach(executor, &candidates, &changed);
+        let found = recorded_reach(
+            executor,
+            &candidates,
+            &changed,
+            asked.tools.selection.patience,
+        );
         reached.insert(package.to_string(), found);
     }
     Ok(reached)
@@ -683,16 +686,16 @@ fn recorded_reach(
     mut program: impl MutantExecutor,
     candidates: &[MutantPlan],
     changed: &[String],
+    patience: Patience,
 ) -> BTreeSet<MutantId> {
     let all = || candidates.iter().map(|p| p.id.clone()).collect();
     if changed.is_empty() {
         return all();
     }
-    let first = Budget::from_baseline(CHANGED_FIRST_RUN);
     let Ok(Observed {
         outcome: RawOutcome::Exited { code: 0, wall, .. },
         ..
-    }) = program.baseline(first)
+    }) = program.baseline(patience)
     else {
         return all();
     };

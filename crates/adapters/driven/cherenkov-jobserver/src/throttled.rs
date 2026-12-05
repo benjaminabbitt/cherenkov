@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use cherenkov_mutation::execution::{Budget, Observed};
+use cherenkov_mutation::execution::{Budget, Observed, Patience};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Cancel, Driven, ExecError, MutantExecutor, Recording};
 
@@ -28,9 +28,9 @@ impl<E: MutantExecutor> MutantExecutor for Throttled<E> {
         let _held = self.throttle.hold();
         self.inner.run(plan, budget)
     }
-    fn baseline(&mut self, budget: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError> {
         let _held = self.throttle.hold();
-        self.inner.baseline(budget)
+        self.inner.baseline(patience)
     }
     fn driven(
         &mut self,

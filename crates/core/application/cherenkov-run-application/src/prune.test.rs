@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use angzarr_embedded::angzarr_ports::tombstone;
 use angzarr_embedded::v1::{Cover, EventPage, Uuid};
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, Tier};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, Tier};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{ExecError, MutantExecutor};
 use cherenkov_run_ports::{Edge, EdgeError, Listed, Listing, Purging, Recovery, Report};
@@ -28,7 +28,7 @@ impl MutantExecutor for Surviving {
         Ok(exited().into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited().into())
     }
 }

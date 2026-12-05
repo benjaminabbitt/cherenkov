@@ -65,6 +65,44 @@ impl Budget {
     }
 }
 
+/// What a test program's first, unmutated run is given. A baseline is hung
+/// when no test completes within `per_test`: the longest one unmutated test
+/// may take under the debugger, which a program's size does not change (the
+/// run is bound by progress, not by total time: a program of many tests is
+/// not a hung one). Every mutant's budget is then derived from the wall the
+/// baseline took ([`Budget::for_mutant`]); nothing here limits that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Patience {
+    pub per_test: Duration,
+}
+
+impl Patience {
+    /// The longest one test of the program may take, unless the project
+    /// says more (mutants.toml's `baseline_test_timeout`): ctxloom's own
+    /// test runner gives a slow test two minutes by default.
+    pub const PER_TEST: Duration = Duration::from_secs(120);
+
+    /// The whole of a run whose tests the executor cannot see complete: a
+    /// bound derived from the program, `per_test` for each test it has (a
+    /// program that lists none is one test). Never used for a run that
+    /// does see them: that is bound by [`Patience::per_test`] alone, and
+    /// takes as long as its tests do.
+    pub fn whole_run(self, tests: usize) -> Budget {
+        let tests = u32::try_from(tests.max(1)).unwrap_or(u32::MAX);
+        Budget {
+            timeout: self.per_test.saturating_mul(tests),
+        }
+    }
+}
+
+impl Default for Patience {
+    fn default() -> Patience {
+        Patience {
+            per_test: Patience::PER_TEST,
+        }
+    }
+}
+
 /// What an executor observed. Facts only; no verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RawOutcome {

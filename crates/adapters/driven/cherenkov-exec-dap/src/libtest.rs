@@ -32,6 +32,13 @@ pub fn parse(stdout: &str) -> BTreeMap<String, TestOutcome> {
         .collect()
 }
 
+/// How many tests `stdout` says completed: a result line is only counted
+/// whole, so output cut anywhere (a run still in progress) counts the tests
+/// before the cut.
+pub fn completed(stdout: &str) -> usize {
+    parse(stdout).len()
+}
+
 /// A `#[should_panic]` test's result line says `name - should panic`; its
 /// failure section and `--list` entry say `name`.
 fn real_name(name: &str) -> &str {

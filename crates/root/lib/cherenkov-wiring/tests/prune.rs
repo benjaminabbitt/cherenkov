@@ -27,7 +27,7 @@ impl MutantExecutor for Quick {
 
     fn baseline(
         &mut self,
-        _: cherenkov_mutation::execution::Budget,
+        _: cherenkov_mutation::execution::Patience,
     ) -> Result<cherenkov_mutation::execution::Observed, ExecError> {
         Ok(exited(0).into())
     }

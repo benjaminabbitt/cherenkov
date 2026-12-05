@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use cherenkov_exec_dap::routing::NoExecutor;
-use cherenkov_mutation::execution::{Budget, RawOutcome};
+use cherenkov_mutation::execution::{Budget, Patience, RawOutcome};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{MutantExecutor, Selection};
 use coded_diagnostic::Diagnostic;
@@ -55,7 +55,7 @@ fn test_a_mutant_of_a_language_with_no_executor_is_unsupported_for_it() {
 #[test]
 fn test_the_program_of_a_language_with_no_executor_passes_its_baseline_and_names_the_language() {
     let mut program = NoExecutor::new("python");
-    let baseline = program.baseline(BUDGET).unwrap();
+    let baseline = program.baseline(Patience::default()).unwrap();
     assert!(matches!(
         baseline.outcome,
         RawOutcome::Exited { code: 0, .. }

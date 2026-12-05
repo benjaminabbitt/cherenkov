@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use angzarr_embedded::angzarr_bus::{Outcome, Stop, StopHandle, stop as angzarr_stop};
 use angzarr_embedded::v1::Uuid;
+use cherenkov_mutation::execution::Patience;
 use cherenkov_mutation::id::MutantId;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::MutantExecutor;
@@ -54,6 +55,8 @@ pub struct Workers {
     /// Which mutants each program judges, by the program's index; none
     /// given: every program judges every mutant.
     pub judges: Vec<Judges>,
+    /// How long a program's unmutated run may go without a test completing.
+    pub patience: Patience,
 }
 
 /// Which mutants a test program judges. A program that does not judge a
@@ -114,7 +117,13 @@ impl Workers {
             sets,
             jobs,
             judges: Vec::new(),
+            patience: Patience::default(),
         }
+    }
+
+    /// The same workers, each program's unmutated run given `patience`.
+    pub fn patient(self, patience: Patience) -> Workers {
+        Workers { patience, ..self }
     }
 
     /// The same workers, each program judging only what `judges` says (one
@@ -230,6 +239,7 @@ async fn work<C: Serving + 'static>(
         mut sets,
         jobs,
         judges,
+        patience,
     } = workers;
     if sets.is_empty() {
         return Err(RunLayerError::Workers {
@@ -260,7 +270,8 @@ async fn work<C: Serving + 'static>(
     let (handle, stop) = angzarr_stop();
     let progress = Progress::new(handle, live.clone(), run.clone());
     let prepare = async {
-        let prepared = prepare_programs(core.as_ref(), run, plans, first, &judges, jobs).await;
+        let prepared =
+            prepare_programs(core.as_ref(), run, plans, first, &judges, jobs, patience).await;
         progress.prepared(&prepared);
         prepared.map(|first| pool.give(Worker::new(first)))
     };
@@ -340,12 +351,13 @@ async fn prepare_programs<E: Edge>(
     first: Vec<Box<dyn MutantExecutor + Send>>,
     judges: &[Judges],
     jobs: usize,
+    patience: Patience,
 ) -> Result<Vec<Box<dyn MutantExecutor + Send>>, RunLayerError> {
     let planned = plans.to_vec();
     let judging = judges.to_vec();
     let (to, mut told) = unbounded_channel();
     let preparing = tokio::task::spawn_blocking(move || {
-        workers::prepare(&planned, first, &judging, jobs, &mut |p| {
+        workers::prepare(&planned, first, &judging, jobs, patience, &mut |p| {
             let _ = to.send(p);
         })
     });

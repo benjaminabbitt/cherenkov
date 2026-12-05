@@ -1,5 +1,5 @@
 use super::*;
-use cherenkov_mutation::execution::{Budget, Observed};
+use cherenkov_mutation::execution::{Budget, Observed, Patience};
 use cherenkov_mutation::id::MutantId;
 use cherenkov_run_ports::executor::ExecError;
 
@@ -11,7 +11,7 @@ impl MutantExecutor for Idle {
     fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
         unreachable!("the parts are only assembled")
     }
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         unreachable!("the parts are only assembled")
     }
 }

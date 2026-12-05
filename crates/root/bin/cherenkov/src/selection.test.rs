@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Duration;
 
 fn strings(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
@@ -29,4 +30,40 @@ fn test_the_configuration_s_args_and_features_all_precede_the_command_line_s() {
         selection.cargo_args_with(&strings(&["--locked"])),
         ["--offline", "--features", "m", "--locked"]
     );
+}
+
+fn patience_from(text: &str) -> Result<Patience, CliError> {
+    let config: Config = toml::from_str(text).unwrap();
+    Selection::merge(&SelectArgs::default(), &[], config).map(|s| s.patience)
+}
+
+#[test]
+fn test_a_baseline_is_given_two_minutes_a_test_unless_the_configuration_says_more() {
+    assert_eq!(
+        patience_from("").unwrap().per_test,
+        Duration::from_secs(120)
+    );
+    assert_eq!(
+        patience_from("baseline_test_timeout = 300\n")
+            .unwrap()
+            .per_test,
+        Duration::from_secs(300)
+    );
+    assert_eq!(
+        patience_from("baseline_test_timeout = 0.5\n")
+            .unwrap()
+            .per_test,
+        Duration::from_millis(500)
+    );
+}
+
+#[test]
+fn test_a_baseline_test_timeout_that_is_no_time_is_refused() {
+    for bad in ["0", "-3", "nan", "inf"] {
+        let text = format!("baseline_test_timeout = {bad}\n");
+        assert!(
+            matches!(patience_from(&text), Err(CliError::Unreadable { .. })),
+            "{bad} was accepted"
+        );
+    }
 }

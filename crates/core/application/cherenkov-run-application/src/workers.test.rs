@@ -1,4 +1,4 @@
-use cherenkov_mutation::execution::{Failure, Observed, TestResult, Tier};
+use cherenkov_mutation::execution::{Failure, Observed, Patience, TestResult, Tier};
 use cherenkov_run_ports::executor::{ExecError, Selection};
 
 use coded_diagnostic::Report;
@@ -36,7 +36,7 @@ impl MutantExecutor for Fake {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 
@@ -122,10 +122,17 @@ fn run(
 ) -> Result<(), Failed> {
     let mut failed = None;
     let first = std::mem::take(&mut sets[0]);
-    sets[0] = prepare(plans, first, &[], jobs, &mut |p| match p {
-        Ok(preparation) => told.prepared.push(preparation),
-        Err(f) => failed = Some(f),
-    });
+    sets[0] = prepare(
+        plans,
+        first,
+        &[],
+        jobs,
+        Patience::default(),
+        &mut |p| match p {
+            Ok(preparation) => told.prepared.push(preparation),
+            Err(f) => failed = Some(f),
+        },
+    );
     if let Some(failed) = failed {
         return Err(failed);
     }
@@ -218,7 +225,7 @@ impl MutantExecutor for Loses {
         Err(closed())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }
@@ -244,7 +251,7 @@ impl MutantExecutor for Broken {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(Observed {
             outcome: exited(101),
             tests: vec![killer("test_a")],
@@ -295,7 +302,7 @@ fn test_a_program_the_executor_cannot_baseline_is_a_failure_of_the_preparation()
             Ok(exited(0).into())
         }
 
-        fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+        fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
             Err(ExecError::of(&Report::new("test-no-debugger")))
         }
     }
@@ -318,7 +325,7 @@ impl MutantExecutor for Tracked {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         self.open.lock().unwrap().insert(self.program);
         Ok(exited(0).into())
     }
@@ -372,7 +379,7 @@ impl MutantExecutor for Opens {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         self.open();
         Ok(exited(0).into())
     }
@@ -414,7 +421,9 @@ fn test_preparing_many_programs_never_holds_more_sessions_open_than_jobs() {
         })
         .collect();
     let mut told = Told::default();
-    let back = prepare(&plans, set, &[], 2, &mut |p| told.prepared.push(p.unwrap()));
+    let back = prepare(&plans, set, &[], 2, Patience::default(), &mut |p| {
+        told.prepared.push(p.unwrap())
+    });
     assert_eq!(back.len(), 12);
     assert_eq!(told.prepared.len(), 12);
     let most = open.lock().unwrap().1;
@@ -449,7 +458,7 @@ impl MutantExecutor for FailsWithoutReport {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }
@@ -487,7 +496,7 @@ impl MutantExecutor for PassesWithAFailure {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }
@@ -526,7 +535,7 @@ impl MutantExecutor for EndsWithAFailure {
         })
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         Ok(exited(0).into())
     }
 }
@@ -624,7 +633,7 @@ impl MutantExecutor for HangsUntilCancelled {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         let mut open = self.gate.open.lock().unwrap();
         while !*open {
             open = self.gate.opened.wait(open).unwrap();
@@ -650,7 +659,7 @@ impl MutantExecutor for PassesAtOnce {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         self.0
             .passed
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -673,7 +682,7 @@ fn test_a_failed_run_cancels_the_program_still_preparing_and_it_closes_its_sessi
             Box::new(Broken),
             Box::new(HangsUntilCancelled { gate: g, closed: c }),
         ];
-        let kept = prepare(&plans(), set, &[], 2, &mut |_| {});
+        let kept = prepare(&plans(), set, &[], 2, Patience::default(), &mut |_| {});
         let _ = told.send(kept.len());
     });
     let kept = done
@@ -695,7 +704,7 @@ fn test_a_run_that_prepares_every_program_cancels_none() {
         .iter()
         .map(|g| Box::new(PassesAtOnce(g.clone())) as Box<dyn MutantExecutor + Send>)
         .collect();
-    prepare(&plans(), set, &[], 2, &mut |_| {});
+    prepare(&plans(), set, &[], 2, Patience::default(), &mut |_| {});
     assert_eq!(gates.iter().map(|g| g.cancels()).sum::<usize>(), 0);
 }
 
@@ -708,7 +717,7 @@ impl MutantExecutor for BrokenAfter {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         while !self.0.passed.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -731,7 +740,9 @@ fn test_a_failed_run_does_not_cancel_a_program_that_already_finished() {
         }),
     ];
     let mut told = Vec::new();
-    prepare(&plans(), set, &[], 3, &mut |p| told.push(p.is_ok()));
+    prepare(&plans(), set, &[], 3, Patience::default(), &mut |p| {
+        told.push(p.is_ok())
+    });
     assert_eq!(done.cancels(), 0);
     assert_eq!(hung.cancels(), 1);
 }
@@ -748,7 +759,7 @@ impl MutantExecutor for Gated {
         Ok(exited(0).into())
     }
 
-    fn baseline(&mut self, _: Budget) -> Result<Observed, ExecError> {
+    fn baseline(&mut self, _: Patience) -> Result<Observed, ExecError> {
         let _ = self.go.recv();
         Ok(exited(0).into())
     }
@@ -778,7 +789,7 @@ fn test_a_failed_run_closes_every_program_it_started_exactly_once_whenever_it_fi
     drop(closed);
     let mut set = set;
     set.insert(0, Box::new(Broken));
-    let back = prepare(&plans(), set, &[], 3, &mut |_| {});
+    let back = prepare(&plans(), set, &[], 3, Patience::default(), &mut |_| {});
     // Forced: nothing of the held programs has closed yet.
     assert!(closes.try_recv().is_err(), "closed before it finished");
     assert!(
@@ -795,4 +806,31 @@ fn test_a_failed_run_closes_every_program_it_started_exactly_once_whenever_it_fi
     assert_eq!(seen, [1, 2]);
     // Every sender is gone once the threads end: nothing closes twice.
     assert!(closes.recv_timeout(Duration::from_secs(10)).is_err());
+}
+
+/// Passes, and keeps the patience its baseline was given.
+struct Patient(std::sync::Arc<std::sync::Mutex<Vec<Patience>>>);
+
+impl MutantExecutor for Patient {
+    fn run(&mut self, _: &MutantPlan, _: Budget) -> Result<Observed, ExecError> {
+        Ok(exited(0).into())
+    }
+
+    fn baseline(&mut self, patience: Patience) -> Result<Observed, ExecError> {
+        self.0.lock().unwrap().push(patience);
+        Ok(exited(0).into())
+    }
+}
+
+#[test]
+fn test_every_program_s_baseline_is_given_the_patience_the_run_was() {
+    let given = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let set: Vec<Box<dyn MutantExecutor + Send>> = (0..3)
+        .map(|_| Box::new(Patient(given.clone())) as Box<dyn MutantExecutor + Send>)
+        .collect();
+    let patience = Patience {
+        per_test: Duration::from_secs(300),
+    };
+    prepare(&plans(), set, &[], 2, patience, &mut |_| {});
+    assert_eq!(*given.lock().unwrap(), [patience; 3]);
 }

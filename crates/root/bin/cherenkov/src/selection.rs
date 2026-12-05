@@ -6,8 +6,10 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use cherenkov_fs::FsSourceReader;
+use cherenkov_mutation::execution::Patience;
 use cherenkov_mutation::operator_set::OperatorSet;
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_mutation::profile::Profile;
@@ -101,6 +103,9 @@ pub struct Selection {
     pub test_packages: TestPackages,
     /// Tests left out of judging (`--skip-test`, `skip_test`).
     pub skip_tests: Vec<String>,
+    /// How long a test program's unmutated run may go without a test
+    /// completing (`baseline_test_timeout`).
+    pub patience: Patience,
     examine_globs: Option<GlobSet>,
     examine_re: Option<RegexSet>,
     exclude_re: Option<RegexSet>,
@@ -116,6 +121,7 @@ impl Default for Selection {
             cargo_env: Vec::new(),
             test_packages: TestPackages::default(),
             skip_tests: Vec::new(),
+            patience: Patience::default(),
             examine_globs: None,
             examine_re: None,
             exclude_re: None,
@@ -137,6 +143,19 @@ fn invalid(what: &str, e: &dyn std::fmt::Display) -> CliError {
     CliError::Unreadable {
         path: what.to_string(),
         detail: e.to_string(),
+    }
+}
+
+/// The patience `baseline_test_timeout` (seconds) asks for; the default when
+/// the file has none.
+fn patience_of(seconds: Option<f64>) -> Result<Patience, CliError> {
+    let Some(seconds) = seconds else {
+        return Ok(Patience::default());
+    };
+    match Duration::try_from_secs_f64(seconds) {
+        Ok(per_test) if !per_test.is_zero() => Ok(Patience { per_test }),
+        Ok(_) => Err(invalid("baseline_test_timeout", &"no time at all")),
+        Err(e) => Err(invalid("baseline_test_timeout", &e)),
     }
 }
 
@@ -197,6 +216,7 @@ impl Selection {
             .iter()
             .flat_map(|g| glob_patterns(g))
             .collect();
+        let patience = patience_of(config.baseline_test_timeout)?;
         Ok(Selection {
             include_tests: args.include_tests,
             exclude_globs,
@@ -205,6 +225,7 @@ impl Selection {
             cargo_env: Vec::new(),
             test_packages,
             skip_tests: both(&args.skip_test, &config.skip_test),
+            patience,
             examine_globs: if examine.is_empty() {
                 None
             } else {

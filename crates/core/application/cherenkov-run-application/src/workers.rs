@@ -11,16 +11,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cherenkov_mutation::execution::{Budget, Observed, RawOutcome, TestReport, classify};
+use cherenkov_mutation::execution::{Budget, Observed, Patience, RawOutcome, TestReport, classify};
 use cherenkov_mutation::plan::MutantPlan;
 use cherenkov_run_ports::executor::{Cancel, Driven, MutantExecutor, Recording};
 use coded_diagnostic::Report;
 
 use crate::layer::Judges;
 use crate::reason::Reason;
-
-/// The first, unmutated run of each test program is given this long.
-const FIRST_RUN: Duration = Duration::from_secs(120);
 
 /// Debugger sessions a worker keeps open at once. A session on a large
 /// test binary holds about four times the binary's size in memory (the
@@ -152,6 +149,8 @@ struct Finished {
 /// the plans the program judges, `judges` by program: none given, every
 /// plan), telling `report` each program's preparation, or why it could not be
 /// prepared, the moment it is done; `jobs` programs are prepared at once.
+/// Each program's unmutated run is hung when none of its tests completes
+/// within `patience`.
 /// The first program that cannot be prepared, or whose baseline fails (the
 /// run refuses it), ends the batch: the others are not waited out. A
 /// program still preparing is cancelled (its debugger and the test process
@@ -167,6 +166,7 @@ pub fn prepare(
     set: Executors,
     judges: &[Judges],
     jobs: usize,
+    patience: Patience,
     report: &mut dyn FnMut(Result<Preparation, Failed>),
 ) -> Executors {
     if set.is_empty() {
@@ -186,7 +186,7 @@ pub fn prepare(
         if batch.is_empty() {
             break;
         }
-        if prepare_batch(&plans, &judges, batch, &mut back, report) {
+        if prepare_batch(&plans, &judges, batch, patience, &mut back, report) {
             keep_unstarted(pending, &mut back);
             break;
         }
@@ -212,6 +212,7 @@ fn prepare_batch(
     plans: &Arc<[MutantPlan]>,
     judges: &Arc<[Judges]>,
     batch: Vec<(usize, Box<dyn MutantExecutor + Send>)>,
+    patience: Patience,
     back: &mut [Option<Box<dyn MutantExecutor + Send>>],
     report: &mut dyn FnMut(Result<Preparation, Failed>),
 ) -> bool {
@@ -220,7 +221,7 @@ fn prepare_batch(
     let (sender, done) = std::sync::mpsc::channel();
     for (program, executor) in batch {
         let own = Judges::of(judges, program).own(plans);
-        spawn_preparation(program, executor, own, sender.clone());
+        spawn_preparation(program, executor, own, patience, sender.clone());
     }
     drop(sender);
     let mut failed = false;
@@ -299,12 +300,13 @@ fn spawn_preparation(
     program: usize,
     mut executor: Box<dyn MutantExecutor + Send>,
     plans: Arc<[MutantPlan]>,
+    patience: Patience,
     sender: std::sync::mpsc::Sender<Finished>,
 ) {
     std::thread::spawn(move || {
         let describe = executor.describe();
         let prepared = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            prepare_one(executor.as_mut(), &plans)
+            prepare_one(executor.as_mut(), &plans, patience)
         }))
         .unwrap_or_else(|_| Err(Report::of(&Reason::PreparationPanicked)));
         // Its baseline and recording left the session open for a mutant to
@@ -462,15 +464,14 @@ impl OpenSessions {
 fn prepare_one(
     executor: &mut (dyn MutantExecutor + Send),
     plans: &[MutantPlan],
+    patience: Patience,
 ) -> Result<Preparation, Report> {
     let started = Instant::now();
     let Observed {
         outcome: baseline,
         tests,
         output_tail,
-    } = executor
-        .baseline(Budget::from_baseline(FIRST_RUN))
-        .map_err(|e| Report::of(&e))?;
+    } = executor.baseline(patience).map_err(|e| Report::of(&e))?;
     let describe = executor.describe();
     let RawOutcome::Exited { code: 0, wall, .. } = &baseline else {
         // The run judges the baseline. A program it is bound to refuse is
