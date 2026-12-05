@@ -1027,3 +1027,13 @@ fn test_no_dots_are_printed_when_stdout_is_a_terminal() {
     );
     assert_eq!(err.text(), "");
 }
+
+#[test]
+fn test_a_run_dropped_with_dots_open_ends_their_line() {
+    let err = Watched::default();
+    let mut text = Text::new(Vec::new(), err.clone(), Listed::Decided, false);
+    text.document(&mutant(Verdict::Killed, |_| {}));
+    text.document(&mutant(Verdict::Survived, |_| {}));
+    drop(text);
+    assert_eq!(err.text(), "..\n");
+}

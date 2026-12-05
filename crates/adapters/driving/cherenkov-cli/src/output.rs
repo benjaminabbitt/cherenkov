@@ -456,6 +456,15 @@ impl<O: Write + Send, E: Write + Send> Text<O, E> {
     }
 }
 
+/// A run that ends without a finish (an error, a cancel) leaves its line of
+/// dots open; dropping the sink ends it, before the error is printed after.
+impl<O: Write + Send, E: Write + Send> Drop for Text<O, E> {
+    fn drop(&mut self) {
+        self.end_dots();
+        let _ = self.err.flush();
+    }
+}
+
 impl<O: Write + Send, E: Write + Send> Sink for Text<O, E> {
     fn document(&mut self, doc: &Document) {
         if let Some(Event::Started(started)) = &doc.event {
