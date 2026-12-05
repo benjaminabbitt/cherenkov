@@ -8,7 +8,7 @@
 //! goes to stderr.
 
 use std::collections::BTreeSet;
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -169,7 +169,12 @@ pub enum Listed {
 pub fn sink(format: Format, listed: Listed, log: Option<Box<dyn Write + Send>>) -> Box<dyn Sink> {
     let printer: Box<dyn Sink> = match format {
         Format::Json => Box::new(JsonLines(std::io::stdout())),
-        Format::Text => Box::new(Text::new(std::io::stdout(), std::io::stderr(), listed)),
+        Format::Text => Box::new(Text::new(
+            std::io::stdout(),
+            std::io::stderr(),
+            listed,
+            std::io::stdout().is_terminal(),
+        )),
     };
     Box::new(Deficiencies::new(BoxedSink(printer), log))
 }
@@ -409,22 +414,28 @@ impl<W: Write + Send> Sink for Deficiencies<W> {
 /// A run also prints one `.` on stderr for each mutant it decides (any
 /// verdict), flushed as it is decided so that a watcher of a log sees the
 /// run move; the line of dots ends before anything else is said on stderr.
-/// The mutant's own line on stdout is the run's result and stays.
+/// The mutant's own line on stdout is the run's result and stays. When stdout
+/// is a terminal the dots are not printed: both streams share the screen,
+/// and the result lines are the progress.
 pub struct Text<O: Write + Send, E: Write + Send> {
     out: O,
     err: E,
     listed: Listed,
+    results_on_screen: bool,
     started: Option<Started>,
     /// A line of dots is open on stderr.
     dotting: bool,
 }
 
 impl<O: Write + Send, E: Write + Send> Text<O, E> {
-    pub fn new(out: O, err: E, listed: Listed) -> Self {
+    /// `results_on_screen`: stdout is a terminal, so the result lines are the
+    /// progress and no dots are printed.
+    pub fn new(out: O, err: E, listed: Listed, results_on_screen: bool) -> Self {
         Text {
             out,
             err,
             listed,
+            results_on_screen,
             started: None,
             dotting: false,
         }
@@ -454,7 +465,10 @@ impl<O: Write + Send, E: Write + Send> Sink for Text<O, E> {
         for line in out {
             let _ = writeln!(self.out, "{line}");
         }
-        if self.listed == Listed::Decided && matches!(doc.event, Some(Event::Decided(_))) {
+        if self.listed == Listed::Decided
+            && !self.results_on_screen
+            && matches!(doc.event, Some(Event::Decided(_)))
+        {
             self.dot();
         }
         for line in err {

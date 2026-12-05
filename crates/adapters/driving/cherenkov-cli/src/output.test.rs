@@ -216,7 +216,7 @@ fn test_progress_goes_to_stderr() {
 
 #[test]
 fn test_text_writes_each_document_as_it_comes() {
-    let mut text = Text::new(Vec::new(), Vec::new(), Listed::Decided);
+    let mut text = Text::new(Vec::new(), Vec::new(), Listed::Decided, false);
     text.document(&mutant(Verdict::Killed, |d| d.tier = Some(Tier::P.into())));
     let written = String::from_utf8(text.out.clone()).unwrap();
     assert!(written.starts_with("0123456789abcdef "), "{written}");
@@ -966,7 +966,7 @@ impl Watched {
 #[test]
 fn test_each_mutant_a_run_decides_is_one_dot_on_stderr_flushed_as_it_is_decided() {
     let err = Watched::default();
-    let mut text = Text::new(Vec::new(), err.clone(), Listed::Decided);
+    let mut text = Text::new(Vec::new(), err.clone(), Listed::Decided, false);
     for verdict in [Verdict::Killed, Verdict::Survived, Verdict::NotCalled] {
         text.document(&mutant(verdict, |_| {}));
     }
@@ -984,7 +984,7 @@ fn test_each_mutant_a_run_decides_is_one_dot_on_stderr_flushed_as_it_is_decided(
 #[test]
 fn test_the_dots_end_their_line_before_anything_else_is_said_on_stderr() {
     let err = Watched::default();
-    let mut text = Text::new(Vec::new(), err.clone(), Listed::Decided);
+    let mut text = Text::new(Vec::new(), err.clone(), Listed::Decided, false);
     text.document(&mutant(Verdict::Killed, |_| {}));
     text.document(&mutant(Verdict::Survived, |_| {}));
     text.document(&Document {
@@ -1001,11 +1001,11 @@ fn test_the_dots_end_their_line_before_anything_else_is_said_on_stderr() {
 #[test]
 fn test_a_plan_prints_no_dots_and_a_mutant_keeps_its_line_on_stdout() {
     let (out, err) = (Watched::default(), Watched::default());
-    let mut plan = Text::new(out.clone(), err.clone(), Listed::Planned);
+    let mut plan = Text::new(out.clone(), err.clone(), Listed::Planned, false);
     plan.document(&mutant(Verdict::Killed, |_| {}));
     assert_eq!(err.text(), "");
     let (out, err) = (Watched::default(), Watched::default());
-    let mut run = Text::new(out.clone(), err.clone(), Listed::Decided);
+    let mut run = Text::new(out.clone(), err.clone(), Listed::Decided, false);
     run.document(&mutant(Verdict::Killed, |_| {}));
     assert!(
         out.text().starts_with("0123456789abcdef "),
@@ -1013,4 +1013,17 @@ fn test_a_plan_prints_no_dots_and_a_mutant_keeps_its_line_on_stdout() {
         out.text()
     );
     assert_eq!(err.text(), ".");
+}
+
+#[test]
+fn test_no_dots_are_printed_when_stdout_is_a_terminal() {
+    let (out, err) = (Watched::default(), Watched::default());
+    let mut run = Text::new(out.clone(), err.clone(), Listed::Decided, true);
+    run.document(&mutant(Verdict::Killed, |_| {}));
+    assert!(
+        out.text().starts_with("0123456789abcdef "),
+        "{}",
+        out.text()
+    );
+    assert_eq!(err.text(), "");
 }
