@@ -721,6 +721,13 @@ const BANNER: &str = "API server listening at: ";
 /// `test2json` and taken off what the run's output says.
 const MARK: char = '\u{16}';
 
+/// `line` as the run's output says it: with the marker taken off wherever it
+/// stands, not only at the start (a test that prints without a newline puts
+/// the marker mid-line).
+fn unmarked(line: &str) -> String {
+    line.replace(MARK, "")
+}
+
 /// Read Delve's stdout until it announces its listener; keep draining both
 /// pipes afterwards so the test process never blocks on a full pipe. The
 /// program's output after the banner is kept for [`Printed::settled`].
@@ -752,7 +759,7 @@ fn listening_address(
             },
             |line| {
                 feed.line(line);
-                program.push(line.strip_prefix(MARK).unwrap_or(line));
+                program.push(&unmarked(line));
             },
         );
         if !sent {

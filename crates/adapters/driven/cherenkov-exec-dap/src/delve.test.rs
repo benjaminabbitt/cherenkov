@@ -183,3 +183,10 @@ fn test_exit_zero_with_the_verdict_in_keeps_the_output_untaken() {
     printed.settle_exit(0, Duration::ZERO).unwrap();
     assert_eq!(printed.await_verdict(Duration::ZERO), "PASS\n");
 }
+
+#[test]
+fn test_the_marker_is_taken_off_wherever_it_stands_in_a_line() {
+    assert_eq!(unmarked("\u{16}--- PASS: TestX\n"), "--- PASS: TestX\n");
+    assert_eq!(unmarked("x\u{16}--- PASS: TestX\n"), "x--- PASS: TestX\n");
+    assert_eq!(unmarked("plain\n"), "plain\n");
+}
