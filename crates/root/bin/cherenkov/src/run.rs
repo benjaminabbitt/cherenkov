@@ -377,6 +377,7 @@ fn go_part(
     build_go_test_binary(&go, root, &binary).map_err(toolchain)?;
     let config = DelveConfig {
         dlv,
+        go,
         test_binary: binary.clone(),
         test_args: go_test_args(asked.tests, &tools.selection.skip_tests),
     };

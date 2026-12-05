@@ -88,7 +88,10 @@ program's size is not a hang. `MutantExecutor::baseline` takes `Patience`
 (`cherenkov-mutation`'s `execution`): hung when no test completes within
 `per_test` (`baseline_test_timeout` of `.cargo/mutants.toml`, default 120 s).
 Under GDB the libtest result lines are read as GDB forwards them
-(`GdbSession::run_by_progress`, `Allowance::observe`); a session that cannot
+(`GdbSession::run_by_progress`, `Allowance::observe`); under Delve the Go
+program runs `-test.v=test2json` and its output goes through a `go tool
+test2json` child (`DelveSession::run_by_progress`, `test2json.rs`), ended and
+reaped with the run; a session that cannot
 see tests complete is given `Patience::whole_run` (`per_test` for each listed
 test, one when none). Mutant budgets are unchanged, derived from the
 baseline's wall (`Budget::for_mutant`).

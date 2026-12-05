@@ -76,8 +76,8 @@ impl Seen {
 }
 
 /// The `test2json` tool of the Go toolchain `go` belongs to.
-/// It is asked of the toolchain (`go env GOTOOLDIR`), never searched for:
-/// the one that built the program is the one that reads it. A toolchain
+/// It is asked of the toolchain `go` names (`go env GOTOOLDIR`), never searched for:
+/// the Go the run uses is the Go that reads the program. A toolchain
 /// without it is [`Session::NoTest2Json`], not a run without progress.
 pub fn tool_of(go: &Path) -> Result<PathBuf, ExecError> {
     let missing = |detail: String| {

@@ -283,6 +283,12 @@ pub trait Launcher {
     type Session: NativeSession;
     /// `watch` is told the debugger's process, so that a cancel can end it.
     fn start(&self, watch: &Arc<Watch>) -> Result<Self::Session, ExecError>;
+    /// A session for the unmutated run, whose progress the session can then
+    /// see ([`NativeSession::run_by_progress`]). It starts as any other
+    /// unless the program must be asked to report it.
+    fn start_baseline(&self, watch: &Arc<Watch>) -> Result<Self::Session, ExecError> {
+        self.start(watch)
+    }
     /// The calling convention of the programs it runs, a key of the ISA
     /// table's `return_stub`.
     fn abi(&self) -> &'static str;
@@ -1139,7 +1145,7 @@ impl<L: Launcher> TierPExecutor<L> {
                 String::new(),
             ));
         }
-        let mut session = self.acquire()?;
+        let mut session = self.acquire(false)?;
         let result = self.run_in(&mut session, plan, budget);
         // Kept for the next run, unless the run failed (its state is unknown).
         if result.is_ok() {
@@ -1247,7 +1253,9 @@ impl<L: Launcher> TierPExecutor<L> {
         derive_returning(plan, &code.file, &code.insns, &self.isa, result.as_ref())
     }
 
-    fn acquire(&mut self) -> Result<L::Session, ExecError> {
+    /// A session ready to run: the last one restarted, else a new one, which
+    /// is a `baseline` run's when that is what it is for.
+    fn acquire(&mut self, baseline: bool) -> Result<L::Session, ExecError> {
         self.cancelled_or(())?;
         if let Some(mut s) = self.session.take()
             && s.select_tests(self.selected.as_deref()).is_ok()
@@ -1264,7 +1272,10 @@ impl<L: Launcher> TierPExecutor<L> {
                 binary: binary.display().to_string(),
             }));
         }
-        let mut s = self.launcher.start(&self.watch)?;
+        let mut s = match baseline {
+            true => self.launcher.start_baseline(&self.watch)?,
+            false => self.launcher.start(&self.watch)?,
+        };
         // A fresh launch runs the configured tests: narrow it, then start
         // over with the narrowed ones.
         if self.selected.is_some() && s.select_tests(self.selected.as_deref())? && !s.restart()? {
@@ -1432,7 +1443,7 @@ impl<L: Launcher> TierPExecutor<L> {
         &mut self,
         patience: Patience,
     ) -> Result<(RawOutcome, String, String), ExecError> {
-        let mut session = self.acquire()?;
+        let mut session = self.acquire(true)?;
         let raw = self.timed_baseline(&mut session, patience)?;
         let output = session.take_output();
         let diagnostic = match session.take_diagnostic_output() {
@@ -1460,7 +1471,7 @@ impl<L: Launcher> TierPExecutor<L> {
         };
         let count = Some(tests.len());
         self.selected = None;
-        let mut session = self.acquire()?;
+        let mut session = self.acquire(false)?;
         // Each plan's function by its entry: the first instruction of the
         // outermost function block holding the plan's line.
         let mut entries = Vec::with_capacity(plans.len());

@@ -11,6 +11,7 @@ use cherenkov_mutation::execution::{Budget, RawOutcome, Tier};
 fn test_start_fails_fast_when_the_debugger_exits_without_listening() {
     let config = DelveConfig {
         dlv: PathBuf::from("/bin/false"),
+        go: PathBuf::from("go"),
         test_binary: PathBuf::from("/nonexistent"),
         test_args: Vec::new(),
     };

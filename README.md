@@ -202,9 +202,12 @@ the debugger), however many tests the program has. A program of 740 tests that
 completes one every few seconds is not hung; one test that stops is, one
 `baseline_test_timeout` after the last. It is cherenkov's own key, which
 cargo-mutants ignores; raise it for a program whose slowest test needs longer.
-A Rust program whose tests cannot be seen completing (it is not libtest's) and a
-Go program (whose plain output names no passed test) are given the key's seconds
-for each test they list, and for one when they list none.
+A Go program is followed the same way: its baseline runs with `-test.v=test2json` under
+Delve, the output goes through `go tool test2json` (of the `go` the run uses; a
+toolchain without it is an error, `session-no-test2json`), and each test's terminal
+event (`pass`, `fail`, `skip`) is a completion. A test that fails makes an exit 0 an
+exit 1. A Rust program whose tests cannot be seen completing (it is not libtest's) is
+given the key's seconds for each test it lists, and for one when it lists none.
 
 A text run prints one `.` on stderr for each mutant it decides (any verdict), flushed
 as it is decided so that a log being watched moves, and ends the line of dots before its

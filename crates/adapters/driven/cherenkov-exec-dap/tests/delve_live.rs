@@ -67,6 +67,7 @@ fn live() -> Live {
     Live {
         config: DelveConfig {
             dlv: tool("dlv"),
+            go: tool("go"),
             test_binary: out,
             test_args: Vec::new(),
         },
@@ -409,5 +410,110 @@ fn test_live_delve_reached_mutant_is_judged_by_the_selected_test() {
     assert!(
         matches!(raw, RawOutcome::Exited { code, .. } if code != 0),
         "negation is killed: {raw:?}"
+    );
+}
+
+/// A Go test package of `tests` tests that each sleep `each` seconds, the
+/// last forever when `hang_last`; `main` is a `TestMain` that exits 0
+/// whatever the tests say when `swallow`, `failing` makes the first test
+/// fail. Built as a test binary in `dir`.
+fn sleeping_go_tests(
+    dir: &TestDir,
+    tests: u32,
+    each: f64,
+    hang_last: bool,
+    failing: bool,
+    swallow: bool,
+) -> PathBuf {
+    std::fs::write(dir.join("go.mod"), "module sleepy\n\ngo 1.26\n").unwrap();
+    let mut source =
+        String::from("package sleepy\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n)\n\n");
+    source.push_str("var _ = os.Exit\n\n");
+    if swallow {
+        source.push_str("func TestMain(m *testing.M) { m.Run(); os.Exit(0) }\n\n");
+    }
+    for n in 1..=tests {
+        let body = if hang_last && n == tests {
+            "for { time.Sleep(time.Minute) }".to_string()
+        } else if failing && n == 1 {
+            "t.Fatal(\"no\")".to_string()
+        } else {
+            format!("time.Sleep(time.Duration({each:?} * float64(time.Second)))")
+        };
+        source.push_str(&format!("func TestT{n}(t *testing.T) {{ {body} }}\n"));
+    }
+    std::fs::write(dir.join("sleepy_test.go"), source).unwrap();
+    let out = dir.join("sleepy.test");
+    build_go_test_binary(&tool("go"), dir.path(), &out).unwrap();
+    out
+}
+
+fn delve_config(binary: PathBuf) -> DelveConfig {
+    DelveConfig {
+        dlv: tool("dlv"),
+        go: tool("go"),
+        test_binary: binary,
+        test_args: Vec::new(),
+    }
+}
+
+#[test]
+#[ignore = "slow: needs dlv and go"]
+fn test_live_a_go_program_longer_than_the_bound_whose_tests_complete_is_not_timed_out() {
+    // Six tests of 1.5 s under a 4 s bound: 9 s in all.
+    let dir = TestDir::new("cherenkov-go-progress");
+    let binary = sleeping_go_tests(&dir, 6, 1.5, false, false, false);
+    let mut exec = DelveExecutor::new(delve_config(binary), Isa::amd64());
+    let observed = exec
+        .baseline(Patience {
+            per_test: Duration::from_secs(4),
+        })
+        .unwrap();
+    assert!(
+        matches!(observed.outcome, RawOutcome::Exited { code: 0, wall, .. } if wall > Duration::from_secs(4)),
+        "{:?}",
+        observed.outcome
+    );
+}
+
+#[test]
+#[ignore = "slow: needs dlv and go"]
+fn test_live_a_go_program_whose_test_hangs_is_timed_out_one_bound_after_its_last_completion() {
+    let dir = TestDir::new("cherenkov-go-stalled");
+    let binary = sleeping_go_tests(&dir, 3, 1.0, true, false, false);
+    let mut exec = DelveExecutor::new(delve_config(binary), Isa::amd64());
+    let started = std::time::Instant::now();
+    let observed = exec
+        .baseline(Patience {
+            per_test: Duration::from_secs(4),
+        })
+        .unwrap();
+    assert!(
+        matches!(observed.outcome, RawOutcome::TimedOut { tier: Tier::P, .. }),
+        "{:?}",
+        observed.outcome
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+#[ignore = "slow: needs dlv and go"]
+fn test_live_a_fail_event_makes_the_baseline_a_failing_one_though_the_program_exited_0() {
+    let dir = TestDir::new("cherenkov-go-swallowed");
+    let binary = sleeping_go_tests(&dir, 2, 0.2, false, true, true);
+    let mut exec = DelveExecutor::new(delve_config(binary), Isa::amd64());
+    let observed = exec
+        .baseline(Patience {
+            per_test: Duration::from_secs(10),
+        })
+        .unwrap();
+    assert!(
+        matches!(observed.outcome, RawOutcome::Exited { code, .. } if code != 0),
+        "{:?}",
+        observed.outcome
     );
 }
