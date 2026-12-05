@@ -129,3 +129,21 @@ fn test_a_toolchain_without_test2json_is_a_typed_error_naming_it() {
     std::fs::write(&go, format!("#!/bin/sh\necho {}\n", found.display())).unwrap();
     assert_eq!(tool_of(&go).unwrap(), tool);
 }
+
+#[test]
+fn test_a_go_env_that_fails_carries_its_own_cause_not_a_missing_file() {
+    let dir = scratch("goenv-fails");
+    let go = dir.join("go");
+    std::fs::write(
+        &go,
+        "#!/bin/sh\necho 'go: cannot find GOROOT' >&2\nexit 3\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&go, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let err = tool_of(&go).unwrap_err();
+    assert_eq!(err.code(), "cherenkov-exec-dap-session-go-env");
+    let said = err.to_string();
+    assert!(said.contains("cannot find GOROOT"), "{said}");
+    assert!(!said.contains("is not a file"), "{said}");
+}

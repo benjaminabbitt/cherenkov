@@ -78,11 +78,13 @@ impl Seen {
 /// The `test2json` tool of the Go toolchain `go` belongs to.
 /// It is asked of the toolchain `go` names (`go env GOTOOLDIR`), never searched for:
 /// the Go the run uses is the Go that reads the program. A toolchain
-/// without it is [`Session::NoTest2Json`], not a run without progress.
+/// without it is [`Session::NoTest2Json`], not a run without progress; a
+/// toolchain that cannot be asked is [`Session::GoEnv`].
 pub fn tool_of(go: &Path) -> Result<PathBuf, ExecError> {
-    let missing = |detail: String| {
-        ExecError::of(&Session::NoTest2Json {
-            tool: go.display().to_string(),
+    let tool_name = go.display().to_string();
+    let go_env = |detail: String| {
+        ExecError::of(&Session::GoEnv {
+            tool: tool_name.clone(),
             detail,
         })
     };
@@ -90,11 +92,21 @@ pub fn tool_of(go: &Path) -> Result<PathBuf, ExecError> {
         .args(["env", "GOTOOLDIR"])
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| missing(e.to_string()))?;
+        .map_err(|e| go_env(e.to_string()))?;
+    if !asked.status.success() {
+        return Err(go_env(format!(
+            "{}: {}",
+            asked.status,
+            String::from_utf8_lossy(&asked.stderr).trim()
+        )));
+    }
     let dir = String::from_utf8_lossy(&asked.stdout).trim().to_string();
     let tool = Path::new(&dir).join("test2json");
-    if !asked.status.success() || dir.is_empty() || !tool.is_file() {
-        return Err(missing(format!("{} is not a file", tool.display())));
+    if dir.is_empty() || !tool.is_file() {
+        return Err(ExecError::of(&Session::NoTest2Json {
+            tool: tool_name,
+            detail: format!("{} is not a file", tool.display()),
+        }));
     }
     Ok(tool)
 }

@@ -114,6 +114,9 @@ pub enum Session {
     Spawn { tool: String, detail: String },
     /// The debugger started but a pipe it should have is missing.
     NoPipe { pipe: String },
+    /// `tool env GOTOOLDIR` could not be asked or failed; `detail` is why
+    /// (the process error, or its exit and stderr).
+    GoEnv { tool: String, detail: String },
     /// The Go toolchain `tool` names has no `test2json`, which the progress
     /// of a Go test program is read through.
     NoTest2Json { tool: String, detail: String },
@@ -174,6 +177,7 @@ impl Diagnostic for Session {
         match self {
             Session::Spawn { .. } => code!("session-spawn"),
             Session::NoPipe { .. } => code!("session-no-pipe"),
+            Session::GoEnv { .. } => code!("session-go-env"),
             Session::NoTest2Json { .. } => code!("session-no-test2json"),
             Session::NotListening { .. } => code!("session-not-listening"),
             Session::Connect { .. } => code!("session-connect"),
@@ -197,7 +201,7 @@ impl Diagnostic for Session {
         match self {
             Session::Spawn { tool, detail } => vec![text("tool", tool), text("detail", detail)],
             Session::NoPipe { pipe } => vec![text("pipe", pipe)],
-            Session::NoTest2Json { tool, detail } => {
+            Session::GoEnv { tool, detail } | Session::NoTest2Json { tool, detail } => {
                 vec![text("tool", tool), text("detail", detail)]
             }
             Session::NotListening { detail } | Session::Wait { detail } => {
@@ -345,7 +349,7 @@ impl Cause for RpcError {
 pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
     let s = || "s".to_string();
     let cause = || Report::of(&DapError::Closed);
-    vec![
+    let mut all: Vec<Box<dyn Diagnostic>> = vec![
         Box::new(Toolchain::Spawn {
             tool: s(),
             detail: s(),
@@ -377,6 +381,10 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             detail: s(),
         }),
         Box::new(Session::NoPipe { pipe: s() }),
+        Box::new(Session::GoEnv {
+            tool: s(),
+            detail: s(),
+        }),
         Box::new(Session::NoTest2Json {
             tool: s(),
             detail: s(),
@@ -419,6 +427,16 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
         Box::new(Session::NoRestart),
         Box::new(Session::ExitedBeforeMain { code: 0 }),
         Box::new(Session::Cancelled),
+    ];
+    all.extend(other_samples());
+    all
+}
+
+/// The samples of the errors that are neither a toolchain's nor a session's.
+#[cfg(test)]
+fn other_samples() -> Vec<Box<dyn Diagnostic>> {
+    let s = || "s".to_string();
+    vec![
         Box::new(NotRecorded::NoTestList),
         Box::new(NotRecorded::NothingRecorded),
         Box::new(NotRecorded::TestsFailed { end: s() }),
