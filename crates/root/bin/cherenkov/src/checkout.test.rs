@@ -68,10 +68,7 @@ fn test_outside_a_git_repository_there_is_no_snapshot() {
 #[test]
 fn test_a_file_created_in_a_git_checkout_between_two_snapshots_is_written() {
     let dir = test_dir::TestDir::new("checkout-take");
-    let init = std::process::Command::new("git")
-        .arg("init")
-        .arg("--quiet")
-        .arg(dir.path())
+    let init = git_command(dir.path(), &["init", "--quiet"])
         .status()
         .unwrap();
     assert!(init.success());
@@ -81,4 +78,17 @@ fn test_a_file_created_in_a_git_checkout_between_two_snapshots_is_written() {
     std::fs::write(dir.join("dirty.txt"), "two").unwrap();
     let after = Snapshot::take(dir.path()).unwrap();
     assert_eq!(written_since(&before, &after), ["dirty.txt", "marker"]);
+}
+
+#[test]
+fn test_a_git_child_inherits_none_of_the_hook_repository_local_environment() {
+    let command = git_command(Path::new("."), &["status"]);
+    let envs: BTreeMap<_, _> = command.get_envs().collect();
+    for var in LOCAL_ENV {
+        assert_eq!(
+            envs.get(std::ffi::OsStr::new(var)),
+            Some(&None),
+            "{var} is not removed"
+        );
+    }
 }

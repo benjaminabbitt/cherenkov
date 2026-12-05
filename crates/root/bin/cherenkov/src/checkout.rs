@@ -63,13 +63,40 @@ fn hash_of(path: &Path) -> Option<u64> {
     Some(hasher.finish())
 }
 
+/// The variables git sets for a hook (`git rev-parse --local-env-vars`): they
+/// name the pushing repository, and a child git given a directory must read
+/// that directory's repository, not theirs.
+const LOCAL_ENV: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+];
+
+/// The `git args` command to run in `dir`.
+pub fn git_command(dir: &Path, args: &[&str]) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command.args(args).current_dir(dir);
+    for var in LOCAL_ENV {
+        command.env_remove(var);
+    }
+    command
+}
+
 /// What `git args` prints in `dir`, when it succeeds.
 fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = std::process::Command::new("git")
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .ok()?;
+    let out = git_command(dir, args).output().ok()?;
     out.status.success().then_some(out.stdout)
 }
 

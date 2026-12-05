@@ -795,6 +795,9 @@ fn writing_checkout(tag: &str) -> test_dir::TestDir {
         .arg("init")
         .arg("--quiet")
         .arg(dir.path())
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
         .status()
         .unwrap();
     assert!(init.success());

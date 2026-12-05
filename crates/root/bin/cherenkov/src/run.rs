@@ -158,9 +158,7 @@ pub fn planned_in_diff(
 /// `root`'s path from its git repository's root (empty at the root, or
 /// outside a repository).
 fn repository_prefix(root: &Path) -> PathBuf {
-    std::process::Command::new("git")
-        .args(["rev-parse", "--show-prefix"])
-        .current_dir(root)
+    crate::checkout::git_command(root, &["rev-parse", "--show-prefix"])
         .output()
         .ok()
         .filter(|o| o.status.success())
