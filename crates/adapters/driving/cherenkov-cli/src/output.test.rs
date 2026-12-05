@@ -935,3 +935,82 @@ fn test_the_verdict_file_gives_each_line_its_origin() {
     assert!(rows[0].contains(r#""origin":"diff-line""#), "{rows:?}");
     assert!(rows[1].contains(r#""origin":"changed-test""#), "{rows:?}");
 }
+
+/// A stream that keeps what was written and how many bytes had been written
+/// at each flush: what a watcher of the stream could have seen, and when.
+#[derive(Default, Clone)]
+struct Watched(std::sync::Arc<std::sync::Mutex<(Vec<u8>, Vec<usize>)>>);
+
+impl Write for Watched {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        let mut seen = self.0.lock().unwrap();
+        let written = seen.0.len();
+        seen.1.push(written);
+        Ok(())
+    }
+}
+
+impl Watched {
+    fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().0.clone()).unwrap()
+    }
+    fn seen_at_flushes(&self) -> Vec<usize> {
+        self.0.lock().unwrap().1.clone()
+    }
+}
+
+#[test]
+fn test_each_mutant_a_run_decides_is_one_dot_on_stderr_flushed_as_it_is_decided() {
+    let err = Watched::default();
+    let mut text = Text::new(Vec::new(), err.clone(), Listed::Decided);
+    for verdict in [Verdict::Killed, Verdict::Survived, Verdict::NotCalled] {
+        text.document(&mutant(verdict, |_| {}));
+    }
+    assert_eq!(err.text(), "...");
+    // Each dot was out of the buffer before the next mutant was decided.
+    let after_each_dot: Vec<usize> = err
+        .seen_at_flushes()
+        .into_iter()
+        .filter(|n| *n > 0)
+        .collect();
+    assert_eq!(after_each_dot.first(), Some(&1));
+    assert!(after_each_dot.contains(&2) && after_each_dot.contains(&3));
+}
+
+#[test]
+fn test_the_dots_end_their_line_before_anything_else_is_said_on_stderr() {
+    let err = Watched::default();
+    let mut text = Text::new(Vec::new(), err.clone(), Listed::Decided);
+    text.document(&mutant(Verdict::Killed, |_| {}));
+    text.document(&mutant(Verdict::Survived, |_| {}));
+    text.document(&Document {
+        event: Some(Event::Finished(finished(
+            &[("killed", 1), ("survived", 1)],
+            &[],
+        ))),
+    });
+    let said = err.text();
+    assert!(said.starts_with("..\n"), "{said:?}");
+    assert!(said.lines().count() == 2, "{said:?}");
+}
+
+#[test]
+fn test_a_plan_prints_no_dots_and_a_mutant_keeps_its_line_on_stdout() {
+    let (out, err) = (Watched::default(), Watched::default());
+    let mut plan = Text::new(out.clone(), err.clone(), Listed::Planned);
+    plan.document(&mutant(Verdict::Killed, |_| {}));
+    assert_eq!(err.text(), "");
+    let (out, err) = (Watched::default(), Watched::default());
+    let mut run = Text::new(out.clone(), err.clone(), Listed::Decided);
+    run.document(&mutant(Verdict::Killed, |_| {}));
+    assert!(
+        out.text().starts_with("0123456789abcdef "),
+        "{}",
+        out.text()
+    );
+    assert_eq!(err.text(), ".");
+}

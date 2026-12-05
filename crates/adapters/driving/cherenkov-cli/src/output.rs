@@ -406,11 +406,17 @@ impl<W: Write + Send> Sink for Deficiencies<W> {
 }
 
 /// Text for a person: [`render`] each document, written and flushed at once.
+/// A run also prints one `.` on stderr for each mutant it decides (any
+/// verdict), flushed as it is decided so that a watcher of a log sees the
+/// run move; the line of dots ends before anything else is said on stderr.
+/// The mutant's own line on stdout is the run's result and stays.
 pub struct Text<O: Write + Send, E: Write + Send> {
     out: O,
     err: E,
     listed: Listed,
     started: Option<Started>,
+    /// A line of dots is open on stderr.
+    dotting: bool,
 }
 
 impl<O: Write + Send, E: Write + Send> Text<O, E> {
@@ -420,6 +426,21 @@ impl<O: Write + Send, E: Write + Send> Text<O, E> {
             err,
             listed,
             started: None,
+            dotting: false,
+        }
+    }
+
+    /// One dot for a mutant decided, flushed.
+    fn dot(&mut self) {
+        let _ = self.err.write_all(b".");
+        let _ = self.err.flush();
+        self.dotting = true;
+    }
+
+    /// End the line of dots, if one is open.
+    fn end_dots(&mut self) {
+        if std::mem::take(&mut self.dotting) {
+            let _ = writeln!(self.err);
         }
     }
 }
@@ -433,7 +454,11 @@ impl<O: Write + Send, E: Write + Send> Sink for Text<O, E> {
         for line in out {
             let _ = writeln!(self.out, "{line}");
         }
+        if self.listed == Listed::Decided && matches!(doc.event, Some(Event::Decided(_))) {
+            self.dot();
+        }
         for line in err {
+            self.end_dots();
             let _ = writeln!(self.err, "{line}");
         }
         let _ = self.out.flush();

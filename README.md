@@ -206,6 +206,11 @@ A Rust program whose tests cannot be seen completing (it is not libtest's) and a
 Go program (whose plain output names no passed test) are given the key's seconds
 for each test they list, and for one when they list none.
 
+A text run prints one `.` on stderr for each mutant it decides (any verdict), flushed
+as it is decided so that a log being watched moves, and ends the line of dots before its
+next stderr line (the summary). Each mutant's line on stdout is unchanged. A plan and
+`--format json` print no dots.
+
 `--operators` defaults to `cargo-mutants` for Rust and `breadth` for Go and Python. `--exclude GLOB` skips more files.
 
 ### Building the project: `cherenkov.toml`
