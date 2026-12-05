@@ -114,6 +114,9 @@ pub enum Session {
     Spawn { tool: String, detail: String },
     /// The debugger started but a pipe it should have is missing.
     NoPipe { pipe: String },
+    /// The Go toolchain `tool` names has no `test2json`, which the progress
+    /// of a Go test program is read through.
+    NoTest2Json { tool: String, detail: String },
     /// The debugger did not announce its listener; `detail` is its stderr.
     NotListening { detail: String },
     /// A connection to the debugger failed.
@@ -171,6 +174,7 @@ impl Diagnostic for Session {
         match self {
             Session::Spawn { .. } => code!("session-spawn"),
             Session::NoPipe { .. } => code!("session-no-pipe"),
+            Session::NoTest2Json { .. } => code!("session-no-test2json"),
             Session::NotListening { .. } => code!("session-not-listening"),
             Session::Connect { .. } => code!("session-connect"),
             Session::Step { .. } => code!("session-step"),
@@ -193,6 +197,9 @@ impl Diagnostic for Session {
         match self {
             Session::Spawn { tool, detail } => vec![text("tool", tool), text("detail", detail)],
             Session::NoPipe { pipe } => vec![text("pipe", pipe)],
+            Session::NoTest2Json { tool, detail } => {
+                vec![text("tool", tool), text("detail", detail)]
+            }
             Session::NotListening { detail } | Session::Wait { detail } => {
                 vec![text("detail", detail)]
             }
@@ -370,6 +377,10 @@ pub fn diagnostic_samples() -> Vec<Box<dyn Diagnostic>> {
             detail: s(),
         }),
         Box::new(Session::NoPipe { pipe: s() }),
+        Box::new(Session::NoTest2Json {
+            tool: s(),
+            detail: s(),
+        }),
         Box::new(Session::NotListening { detail: s() }),
         Box::new(Session::Connect {
             what: s(),

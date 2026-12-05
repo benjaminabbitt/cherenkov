@@ -25,6 +25,7 @@ pub mod rpc;
 pub mod shapes;
 pub mod stubs;
 pub mod support_lib;
+pub mod test2json;
 pub mod tierp;
 pub mod toolchain;
 pub mod unbuildable;

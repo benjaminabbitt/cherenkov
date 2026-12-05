@@ -35,6 +35,7 @@ cherenkov-exec-dap-toolchain-blame-outside-subset = viability check blamed mutan
 
 cherenkov-exec-dap-session-spawn = starting { $tool }: { $detail }
 cherenkov-exec-dap-session-no-pipe = no { $pipe } pipe
+cherenkov-exec-dap-session-no-test2json = the Go toolchain of { $tool } has no test2json (needed to follow a Go test program's progress): { $detail }
 cherenkov-exec-dap-session-not-listening = delve did not start listening: { $detail }
 cherenkov-exec-dap-session-connect = connecting { $what } to { $addr }: { $detail }
 cherenkov-exec-dap-session-step = { $step }: { $cause }
